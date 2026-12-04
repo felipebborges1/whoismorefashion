@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Painel · Who is More Fashion</title>
+<style>
+@font-face{font-family:FashionDisplay;src:url(/static/ranking-display.ttf) format("truetype");font-display:swap}
+:root{font:15px system-ui,sans-serif;color:#41153e;background:#f6e3f1;color-scheme:light}
+*{box-sizing:border-box}body{margin:0}[hidden]{display:none!important}
+main{width:min(100% - 2rem,70rem);margin:auto;padding:1rem 0 3rem}
+h1,h2{font-family:FashionDisplay,system-ui,sans-serif;text-transform:uppercase;margin:.4rem 0}
+h1{font-size:2.6rem}h2{font-size:1.6rem;margin-top:1.6rem}
+header{display:flex;flex-wrap:wrap;gap:.6rem;align-items:center;justify-content:space-between}
+select,input,button{font:inherit;min-height:38px;border-radius:10px;border:1px solid #bd86b5;padding:.3rem .6rem;background:#fff;color:inherit}
+button{background:#662452;color:#fff;border:0;cursor:pointer;font-weight:700}
+button.ghost{background:#fff;color:#662452;border:1px solid #bd86b5}
+button.danger{background:#942e31}
+table{width:100%;border-collapse:collapse;background:#fff;border-radius:12px;overflow:hidden}
+th,td{padding:.45rem .55rem;border-bottom:1px solid #f0d8ea;text-align:left;vertical-align:middle;font-size:.9rem}
+th{background:#fbeef7;font-size:.75rem;text-transform:uppercase;letter-spacing:.06em}
+td img{width:56px;height:70px;object-fit:cover;border-radius:8px;display:block}
+td .actions{display:flex;gap:.3rem;flex-wrap:wrap}
+.empty{color:#7a5375;font-style:italic}
+.pill{display:inline-block;padding:.1rem .5rem;border-radius:999px;background:#fbeef7;font-size:.75rem;font-weight:700}
+#login{max-width:24rem;margin:4rem auto;display:grid;gap:.7rem}
+#msg{font-weight:700;min-height:1.3em}
+.states{display:flex;flex-wrap:wrap;gap:.3rem}
+.states span{background:#fff;border-radius:8px;padding:.2rem .45rem;font-size:.8rem}
+</style>
+<main>
+<form id="login" hidden>
+<h1>Painel</h1>
+<label>Senha do admin<input type="password" name="password" required autocomplete="current-password"></label>
+<button>Entrar</button>
+</form>
+<div id="panel" hidden>
+<header><h1>Painel</h1>
+<div><label>Estado <select id="state"><option value="all">Todos</option></select></label>
+<button class="ghost" id="refresh" type="button">Atualizar</button> <button class="ghost" id="logout" type="button">Sair</button></div></header>
+<p>Versão do termo vigente: <strong id="terms"></strong>. Regra: só entra nos duelos quem verificou 18+, aceitou o termo vigente, enviou a própria foto e foi aprovado aqui.</p>
+<div class="states" id="published"></div>
+<p id="msg" role="status"></p>
+<h2>Cadastros em revisão</h2><div id="review"></div>
+<h2>Fotos novas (perfis já publicados)</h2><div id="photoUpdates"></div>
+<h2>Indicações (convidar)</h2><div id="nominations"></div>
+<h2>Pedidos de remoção</h2><div id="removals"></div>
+<h2>Prêmios do Top 20</h2><div id="prizes"></div>
+<h2>Perfis publicados</h2><div id="publishedList"></div>
+<h2>Compras recentes</h2><div id="purchases"></div>
+</div>
+</main>
+<script type="module">
+const byId = id => document.getElementById(id)
+const authed = '{{authed}}' === '1'
+const msg = byId('msg')
+const date = value => value ? new Date(value).toLocaleString('pt-BR') : ''
+const money = cents => cents == null ? '' : (cents / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
+
+function el(tag, props = {}, ...children) {
+  const node = document.createElement(tag)
+  Object.assign(node, props)
+  node.append(...children.filter(child => child != null))
+  return node
+}
+function img(src) { return src ? el('img', { src, alt: '', loading: 'lazy' }) : '' }
+function button(label, kind, id, action, style = '') {
+  const node = el('button', { type: 'button', textContent: label, className: style })
+  node.addEventListener('click', () => act(kind, id, action, node))
+  return node
+}
+function table(target, headers, rows) {
+  const host = byId(target)
+  if (!rows.length) { host.replaceChildren(el('p', { className: 'empty', textContent: 'Nada pendente.' })); return }
+  host.replaceChildren(el('table', {}, el('thead', {}, el('tr', {}, ...headers.map(h => el('th', { textContent: h })))),
+    el('tbody', {}, ...rows.map(cells => el('tr', {}, ...cells.map(cell => el('td', {}, cell)))))))
+}
+
+async function act(kind, id, action, node) {
+  node.disabled = true
+  try {
+    const response = await fetch('/api/admin/action', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind, id, action }) })
+    const data = await response.json()
+    if (!response.ok) throw new Error(data.error)
+    msg.textContent = 'Feito.'
+    await load()
+  } catch (error) { msg.textContent = error.message; node.disabled = false }
+}
+
+async function load() {
+  const response = await fetch('/api/admin/overview?state=' + byId('state').value)
+  if (response.status === 401) { byId('panel').hidden = true; byId('login').hidden = false; return }
+  const data = await response.json()
+  byId('terms').textContent = data.termsVersion
+  const select = byId('state')
+  if (select.options.length === 1) for (const state of data.states) select.append(el('option', { value: state.slug, textContent: state.uf + ' · ' + state.displayName }))
+  byId('published').replaceChildren(...data.states.filter(state => state.published).map(state => el('span', { textContent: state.uf + ': ' + state.published + ' no ar' })))
+  table('review', ['Foto', 'UF', '@', 'Nome no CPF', '18+', 'Termo', 'Contato', 'Ações'], data.review.map(row => [
+    img(row.photo), row.state.toUpperCase(), '@' + row.instagram, row.cpf_name || '', row.adult ? 'sim' : 'NÃO',
+    (row.terms_version || '—') + ' · ' + date(row.terms_accepted_at), (row.email || '') + ' ' + (row.phone || ''),
+    el('div', { className: 'actions' }, button('Aprovar', 'profile', row.id, 'approve'), button('Recusar', 'profile', row.id, 'reject', 'danger'))
+  ]))
+  table('photoUpdates', ['Atual', 'Nova', 'UF', '@', 'Ações'], data.photoUpdates.map(row => [
+    img(row.photo), img(row.pending), row.state.toUpperCase(), '@' + row.instagram,
+    el('div', { className: 'actions' }, button('Aprovar foto', 'profile', row.id, 'approve-photo'), button('Recusar', 'profile', row.id, 'reject-photo', 'danger'))
+  ]))
+  table('nominations', ['UF', '@ indicado', 'Vezes', 'Status', 'Quando', 'Ações'], data.nominations.map(row => [
+    row.state.toUpperCase(), el('a', { href: 'https://www.instagram.com/' + encodeURIComponent(row.instagram) + '/', target: '_blank', rel: 'noopener', textContent: '@' + row.instagram }),
+    String(row.times), el('span', { className: 'pill', textContent: row.status }), date(row.created_at),
+    el('div', { className: 'actions' }, button('Marcar convidada', 'nomination', row.id, 'invited', 'ghost'), button('Descartar', 'nomination', row.id, 'dismissed', 'danger'))
+  ]))
+  table('removals', ['UF', 'Qual foto', 'Contato', 'Motivo', 'Quando', 'Ações'], data.removals.map(row => [
+    row.state.toUpperCase(), row.subject, row.contact, row.reason || '', date(row.created_at),
+    el('div', { className: 'actions' }, button('Resolvido', 'removal', row.id, 'done'), button('Descartar', 'removal', row.id, 'dismissed', 'danger'))
+  ]))
+  table('prizes', ['UF', 'Dia', '@ vencedora', 'Vitórias', 'Valor', 'Pago?'], data.prizes.map(row => [
+    row.state.toUpperCase(), row.day, row.instagram ? '@' + row.instagram : '(perfil retirado)', String(row.prize_wins || 0), money(row.prize_cents),
+    row.prize_paid ? 'sim' : button('Marcar pago', 'prize', row.state + ':' + row.day, 'paid', 'ghost')
+  ]))
+  table('publishedList', ['Foto', 'UF', '@', 'Pontos', 'V/D', 'Impulso', 'Ações'], data.published.map(row => [
+    img(row.photo), row.state.toUpperCase(), '@' + row.instagram + (row.is_seed ? ' (exemplo)' : '') + (row.currentTerms ? '' : ' · termo antigo'),
+    String(row.rating), row.wins + '/' + row.losses, String(row.boost_remaining),
+    button('Despublicar', 'profile', row.id, 'unpublish', 'danger')
+  ]))
+  table('purchases', ['Quando', 'UF', 'Conta', 'Plano', 'Valor', 'Status', 'Provedor'], data.purchases.map(row => [
+    date(row.created_at), row.state.toUpperCase(), row.username, row.tier, money(row.amount_cents), row.status, row.provider
+  ]))
+}
+
+byId('login').addEventListener('submit', async event => {
+  event.preventDefault()
+  const response = await fetch('/api/admin/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: event.currentTarget.elements.password.value }) })
+  const data = await response.json()
+  if (!response.ok) { alert(data.error); return }
+  location.reload()
+})
+byId('logout').addEventListener('click', async () => { await fetch('/api/admin/logout', { method: 'POST' }); location.reload() })
+byId('refresh').addEventListener('click', load)
+byId('state').addEventListener('change', load)
+if (authed) { byId('panel').hidden = false; load() } else byId('login').hidden = false
+</script>
+</html>

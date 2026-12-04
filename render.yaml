@@ -1,0 +1,57 @@
+services:
+  - type: web
+    name: who-is-more-fashion
+    runtime: node
+    plan: starter            # disco persistente exige plano pago
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /healthz
+    disk:
+      name: dados
+      mountPath: /var/data
+      sizeGB: 1
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_VERSION
+        value: "22.13.0"
+      - key: DB_PATH
+        value: /var/data/fashion.db
+      - key: APP_SECRET
+        generateValue: true
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: BASE_DOMAIN
+        sync: false
+      - key: PUBLIC_SCHEME
+        value: https
+      - key: TRUST_PROXY
+        value: "2"
+      - key: PAYMENT_PROVIDER
+        value: mercadopago
+      - key: MP_ACCESS_TOKEN
+        sync: false
+      - key: MP_WEBHOOK_SECRET
+        sync: false
+      - key: MESSAGING_PROVIDER
+        value: http
+      - key: RESEND_API_KEY
+        sync: false
+      - key: EMAIL_FROM
+        sync: false
+      - key: TWILIO_ACCOUNT_SID
+        sync: false
+      - key: TWILIO_AUTH_TOKEN
+        sync: false
+      - key: TWILIO_FROM
+        sync: false
+      - key: IDENTITY_PROVIDER
+        value: http
+      - key: IDENTITY_URL
+        sync: false
+      - key: IDENTITY_TOKEN
+        sync: false
+      - key: GTM_ID
+        sync: false
+      - key: CONTACT_EMAIL
+        sync: false

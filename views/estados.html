@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Who is More Fashion · Escolha seu estado</title>
+<style>
+@font-face{font-family:FashionDisplay;src:url(/static/ranking-display.ttf) format("truetype");font-display:swap}
+:root{font:16px system-ui,sans-serif;color:#41153e;color-scheme:light}
+*{box-sizing:border-box}
+body{margin:0;min-height:100dvh;background:radial-gradient(ellipse 120% 510px at 14% 5%,#ffcfdf 0%,transparent 78%),radial-gradient(ellipse 90% 590px at 94% 390px,#e8b5ff 0%,transparent 88%),linear-gradient(165deg,#ee91b8 0%,#ca76bb 680px,#a16bc0 1320px,#9259aa 100%)}
+main{width:min(100% - 2rem,46rem);margin:auto;padding:2rem 0 3rem;text-align:center}
+h1{font:700 clamp(44px,12vw,88px)/.92 FashionDisplay,system-ui,sans-serif;text-transform:uppercase;color:#482046;margin:0}
+p{color:#55224e;font-weight:700;letter-spacing:.12em;text-transform:uppercase;font-size:12px}
+ul{list-style:none;padding:0;margin:1.5rem 0 0;display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:.6rem}
+a{display:grid;gap:.15rem;padding:.8rem .6rem;border:1px solid #ffe1f19e;border-radius:16px;background:#391b48bd;color:#fff4ef;text-decoration:none}
+a:hover,a:focus-visible{outline:2px solid #fff3ae}
+strong{font:700 30px/1 FashionDisplay,system-ui,sans-serif}
+span{font-weight:750;font-size:.9rem}small{color:#ffd6ec;font-size:.75rem}
+</style>
+<main>
+<h1>Who's more fashion?</h1>
+<p>Escolha seu estado</p>
+<ul>{{{items}}}</ul>
+</main>
+</html>

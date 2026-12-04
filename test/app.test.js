@@ -1,0 +1,290 @@
+import { test, before, after } from 'node:test'
+import assert from 'node:assert/strict'
+import { startApp, PNG, lastCode } from './helpers.js'
+import { zonedToUtc } from '../src/time.js'
+
+let env
+before(async () => { env = await startApp() })
+after(() => env.close())
+const tick = (ms = 1000) => { env.clock.t += ms }
+
+// ---------------- voto ----------------
+
+test('voto: par, voto, sequência mantém a vencedora e ranking soma vitória', async () => {
+  const browser = env.client()
+  const pair = await browser.post('/mg/api/pair')
+  assert.equal(pair.status, 200)
+  assert.ok(pair.data.token && pair.data.a.id !== pair.data.b.id)
+  const before = (await browser.get('/mg/api/ranking')).data.total
+  tick()
+  const vote = await browser.post('/mg/api/vote?' + new URLSearchParams({ token: pair.data.token, winner: pair.data.a.id }))
+  assert.equal(vote.status, 200)
+  assert.equal((await browser.get('/mg/api/ranking')).data.total, before + 1)
+  tick()
+  const again = await browser.post('/mg/api/vote?' + new URLSearchParams({ token: pair.data.token, winner: pair.data.a.id }))
+  assert.equal(again.status, 409, 'mesmo token não vota duas vezes')
+  const next = await browser.post('/mg/api/pair?previous=' + pair.data.token)
+  assert.equal(next.data.kept, pair.data.a.id, 'vencedora continua no próximo duelo')
+  assert.equal(next.data.a.id, pair.data.a.id, 'no mesmo lado')
+  const wrong = await browser.post('/mg/api/vote?' + new URLSearchParams({ token: next.data.token, winner: 'outra' }))
+  assert.equal(wrong.status, 400)
+  const stolen = await env.client().post('/mg/api/vote?' + new URLSearchParams({ token: next.data.token, winner: next.data.a.id }))
+  assert.equal(stolen.status, 400, 'token de outro visitante não vale')
+})
+
+// ---------------- escopo por estado ----------------
+
+test('estado: dados isolados por UF (prefixo, subdomínio e domínio antigo)', async () => {
+  const browser = env.client()
+  const mg = (await browser.get('/mg/api/ranking')).data
+  const sp = (await browser.get('/sp/api/ranking')).data
+  assert.ok(mg.rows.every(row => row.instagram.startsWith('exemplo.mg')))
+  assert.ok(sp.rows.every(row => row.instagram.startsWith('exemplo.sp')))
+  const ba = await browser.post('/ba/api/pair')
+  assert.equal(ba.status, 204, 'BA sem perfis não tem duelo')
+  const pair = await browser.post('/mg/api/pair')
+  tick()
+  const cross = await browser.post('/sp/api/vote?' + new URLSearchParams({ token: pair.data.token, winner: pair.data.a.id }))
+  assert.equal(cross.status, 400, 'token de MG não vale em SP')
+  const html = await browser.get('/sp/')
+  assert.match(html.data, /<title>Who is More Fashion SP<\/title>/)
+  assert.match(html.data, /"timezone":"America\/Sao_Paulo"/)
+  assert.doesNotMatch(html.data, /whoismorefashionbh/)
+  const ac = await browser.get('/ac/')
+  assert.match(ac.data, /"timezone":"America\/Rio_Branco"/)
+  const api = await browser.get('/api/ranking')
+  assert.equal(api.status, 404, 'sem UF não há API')
+
+  const sub = await startApp({ env: { BASE_DOMAIN: 'fashion.test' }, seedStates: ['rj'] })
+  try {
+    const rj = await sub.client('rj.fashion.test').get('/api/ranking')
+    assert.equal(rj.status, 200)
+    assert.ok(rj.data.rows[0].instagram.startsWith('exemplo.rj'))
+    const legacy = await sub.client('whoismorefashionbh.com').get('/ranking?x=1')
+    assert.equal(legacy.status, 301)
+    assert.equal(legacy.headers.location, 'http://mg.fashion.test/ranking?x=1')
+    const root = await sub.client('fashion.test').get('/')
+    assert.match(root.data, /Escolha seu estado/)
+  } finally { await sub.close() }
+})
+
+test('estado: Fashion of the Day usa o fuso local da UF', async () => {
+  const mgFinal = zonedToUtc('2026-12-01', '20:00', 'America/Sao_Paulo')
+  const acFinal = zonedToUtc('2026-12-01', '20:00', 'America/Rio_Branco')
+  assert.equal(acFinal - mgFinal, 2 * 3600_000, 'Acre está 2h atrás de Brasília')
+  const saved = env.clock.t
+  env.clock.t = Date.parse('2026-12-01T12:00:00Z')
+  const mg = (await env.client().get('/mg/api/daily-clock')).data
+  const am = (await env.client().get('/am/api/daily-clock')).data
+  assert.equal(mg.final.opensAt, mgFinal)
+  assert.equal(am.final.opensAt, zonedToUtc('2026-12-01', '20:00', 'America/Manaus'))
+  assert.equal(am.final.opensAt - mg.final.opensAt, 3600_000)
+  env.clock.t = saved
+})
+
+// ---------------- consentimento ----------------
+
+async function verify(browser, instagram, cpf = '529.982.247-25') {
+  let r = await browser.post('/mg/api/verificacao', { json: { action: 'inicio', instagram: '@' + instagram, email: instagram + '@example.com' } })
+  assert.equal(r.data.needsConsent, true, 'pede aceite do aviso de privacidade')
+  r = await browser.post('/mg/api/verificacao', { json: { action: 'inicio', instagram, email: instagram + '@example.com', privacidade: true } })
+  assert.equal(r.data.step, 'email-codigo')
+  r = await browser.post('/mg/api/verificacao', { json: { action: 'email-codigo', code: lastCode(env.messaging, 'email') } })
+  assert.equal(r.data.step, 'telefone')
+  r = await browser.post('/mg/api/verificacao', { json: { action: 'telefone', phone: '(31) 99999-0000' } })
+  assert.equal(r.data.step, 'telefone-codigo')
+  r = await browser.post('/mg/api/verificacao', { json: { action: 'telefone-codigo', code: lastCode(env.messaging, 'sms') } })
+  assert.equal(r.data.step, 'cpf')
+  r = await browser.post('/mg/api/verificacao', { json: { action: 'cpf', cpf } })
+  assert.equal(r.data.step, 'cpf-confirmar')
+  return browser.post('/mg/api/verificacao', { json: { action: 'cpf-confirmar' } })
+}
+
+test('consentimento: indicação não publica; só entra após 18+, termo, foto e aprovação; retirada é imediata', async () => {
+  const visitor = env.client()
+  const nominate = await visitor.post('/mg/api/nominate', { body: { subject: '@nova.fashion' } })
+  assert.equal(nominate.status, 200)
+  assert.match(nominate.data.message, /só entra no jogo se ela mesma/)
+  const handles = async () => (await visitor.get('/mg/api/ranking')).data.rows.map(row => row.instagram)
+  assert.ok(!(await handles()).includes('nova.fashion'), 'indicação não cria perfil público')
+
+  const angel = env.client()
+  let r = await verify(angel, 'nova.fashion')
+  assert.equal(r.data.step, 'termo')
+  r = await angel.post('/mg/api/verificacao', { json: { action: 'termo', aceito: true, versao: 'versao-velha' } })
+  assert.equal(r.status, 409, 'termo precisa ser a versão vigente')
+  r = await angel.post('/mg/api/verificacao', { json: { action: 'termo', aceito: true, versao: env.ctx.config.terms.version } })
+  assert.equal(r.data.step, 'foto')
+  r = await angel.post('/mg/api/verificacao/foto', { body: Buffer.from('não é imagem de verdade'), headers: { 'content-type': 'image/png' } })
+  assert.equal(r.status, 400, 'rejeita arquivo que não é imagem')
+  r = await angel.post('/mg/api/verificacao/foto', { body: PNG, headers: { 'content-type': 'image/png' } })
+  assert.equal(r.data.step, 'em-revisao')
+  assert.ok(!(await handles()).includes('nova.fashion'), 'em revisão ainda não aparece')
+
+  const profile = env.ctx.db.prepare("SELECT * FROM profiles WHERE instagram = 'nova.fashion'").get()
+  const photoUrl = '/media/' + profile.pending_photo_id
+  assert.equal((await visitor.get(photoUrl)).status, 404, 'foto em revisão não é pública')
+  assert.equal((await angel.get(photoUrl)).status, 200, 'a dona vê a própria foto')
+
+  const admin = env.client()
+  assert.equal((await admin.post('/api/admin/action', { json: { kind: 'profile', id: profile.id, action: 'approve' } })).status, 401)
+  assert.equal((await admin.post('/api/admin/login', { json: { password: 'senha-admin-de-teste' } })).status, 200)
+  assert.equal((await admin.post('/api/admin/action', { json: { kind: 'profile', id: profile.id, action: 'approve' } })).status, 200)
+  const overview = (await admin.get('/api/admin/overview?state=mg')).data
+  assert.ok(!overview.nominations.some(n => n.instagram === 'nova.fashion'), 'indicação vira "joined"')
+
+  // agora está elegível (sem limite pago, contamos pelo banco)
+  const { isEligible } = await import('../src/profiles.js')
+  assert.ok(isEligible(env.ctx, profile.id, 'mg'))
+  assert.equal((await visitor.get(photoUrl)).status, 200, 'aprovada: foto pública')
+  assert.equal((await angel.get('/mg/api/verificacao')).data.step, 'pronto')
+  assert.equal((await angel.get('/mg/api/modelo')).data.instagram, 'nova.fashion')
+
+  r = await angel.post('/mg/api/verificacao', { json: { action: 'retirar', confirmar: true } })
+  assert.equal(r.data.step, 'retirado')
+  assert.ok(!isEligible(env.ctx, profile.id, 'mg'), 'retirada tira do jogo na hora')
+  assert.equal((await visitor.get(photoUrl)).status, 404, 'foto apagada')
+  for (let i = 0; i < 20; i++) {
+    const pair = (await visitor.post('/mg/api/pair')).data
+    assert.ok(pair.a.id !== profile.id && pair.b.id !== profile.id)
+  }
+})
+
+test('consentimento: menor de 18 é barrada e mudança de termo tira do jogo até novo aceite', async () => {
+  const minor = env.client()
+  const r = await verify(minor, 'menor.teste', '111.444.777-35')
+  assert.equal(r.data.step, 'menor')
+  assert.equal(env.ctx.db.prepare("SELECT status FROM profiles WHERE instagram = 'menor.teste'").get().status, 'minor')
+
+  const { isEligible } = await import('../src/profiles.js')
+  const seeded = env.ctx.db.prepare("SELECT id FROM profiles WHERE state = 'sp' LIMIT 1").get().id
+  assert.ok(isEligible(env.ctx, seeded, 'sp'))
+  const original = env.ctx.config.terms.version
+  env.ctx.config.terms.version = '2099-01-01'
+  try {
+    assert.ok(!isEligible(env.ctx, seeded, 'sp'), 'termo antigo = fora dos duelos')
+    assert.equal((await env.client().post('/sp/api/pair')).status, 204)
+  } finally { env.ctx.config.terms.version = original }
+})
+
+// ---------------- paywall ----------------
+
+test('paywall: Top 7 grátis, login obrigatório, compra por UF, limite de swipes e ilimitado no Completo', async () => {
+  const browser = env.client()
+  let ranking = (await browser.get('/mg/api/ranking')).data
+  assert.equal(ranking.limit, 7)
+  assert.equal(ranking.rows.length, 7)
+  assert.ok(ranking.profileCount > 7)
+  assert.deepEqual(ranking.prices, { top25: 6780, lifetime: 10000, boost: 990 })
+
+  assert.equal((await browser.post('/mg/api/unlock', { body: { tier: 'lifetime' } })).status, 401)
+  assert.equal((await browser.post('/mg/api/account', { body: { action: 'register', username: 'compradora', password: 'curta' } })).status, 400)
+  const reg = await browser.post('/mg/api/account', { body: { action: 'register', username: 'compradora', password: 'uma-senha-bem-longa' } })
+  assert.equal(reg.status, 200)
+  const hash = env.ctx.db.prepare("SELECT password_hash FROM accounts WHERE username = 'compradora'").get().password_hash
+  assert.match(hash, /^scrypt\$/)
+
+  // swipes grátis (FREE_SWIPES=5 no teste) acabam
+  let blocked
+  for (let i = 0; i < 6; i++) {
+    tick()
+    const pair = (await browser.post('/mg/api/pair')).data
+    const vote = await browser.post('/mg/api/vote?' + new URLSearchParams({ token: pair.token, winner: pair.a.id }))
+    if (vote.status !== 200) { blocked = vote; break }
+  }
+  assert.equal(blocked?.status, 403)
+  assert.equal(blocked.data.swipeLimit, true)
+  assert.ok(blocked.data.retryAfterMs > 0)
+
+  const checkout = await browser.post('/mg/api/unlock', { body: { tier: 'top25' } })
+  assert.equal(checkout.status, 200)
+  assert.match(checkout.data.url, /^\/mg\/pagamento\/simulado\?compra=/)
+  const purchase = checkout.data.url.split('compra=')[1]
+  assert.equal((await browser.get('/mg/api/unlock?purchase=' + purchase)).data.paid, false)
+  assert.equal((await env.client().get('/mg/api/unlock?purchase=' + purchase)).status, 404, 'compra é da conta')
+  const pay = await browser.get(checkout.data.url)
+  assert.equal(pay.status, 303)
+  assert.equal((await browser.get('/mg/api/unlock?purchase=' + purchase)).data.paid, true)
+  ranking = (await browser.get('/mg/api/ranking')).data
+  assert.equal(ranking.limit, 25)
+  assert.equal((await browser.get('/sp/api/ranking')).data.limit, 7, 'compra em MG não libera SP')
+
+  const lifetime = await browser.post('/mg/api/unlock', { body: { tier: 'lifetime' } })
+  await browser.get(lifetime.data.url)
+  ranking = (await browser.get('/mg/api/ranking')).data
+  assert.equal(ranking.rows.length, ranking.profileCount, 'Completo mostra todo mundo')
+  tick()
+  const pair = (await browser.post('/mg/api/pair')).data
+  assert.equal((await browser.post('/mg/api/vote?' + new URLSearchParams({ token: pair.token, winner: pair.a.id }))).status, 200, 'Completo = swipes ilimitados')
+
+  // top25 expira em 30 dias
+  const other = env.client()
+  await other.post('/mg/api/account', { body: { action: 'register', username: 'outra.conta', password: 'outra-senha-bem-longa' } })
+  const c2 = await other.post('/mg/api/unlock', { body: { tier: 'top25' } })
+  await other.get(c2.data.url)
+  assert.equal((await other.get('/mg/api/ranking')).data.limit, 25)
+  const saved = env.clock.t
+  env.clock.t += 31 * 86_400_000
+  assert.equal((await other.get('/mg/api/ranking')).data.limit, 7)
+  env.clock.t = saved
+
+  // impulso: só perfil publicado; dá +50 aparições
+  const bad = await browser.post('/mg/api/boost', { body: { handle: '@nao.existe' } })
+  assert.equal(bad.status, 404)
+  const boost = await browser.post('/mg/api/boost', { body: { handle: '@exemplo.mg01' } })
+  await browser.get(boost.data.url)
+  assert.equal(env.ctx.db.prepare("SELECT boost_remaining FROM profiles WHERE instagram = 'exemplo.mg01'").get().boost_remaining >= 49, true)
+
+  // login/logout
+  assert.equal((await browser.post('/mg/api/account', { body: { action: 'logout' } })).status, 200)
+  assert.equal((await browser.get('/mg/api/account')).data.username, null)
+  assert.equal((await browser.post('/mg/api/account', { body: { action: 'login', username: 'compradora', password: 'senha-errada-123' } })).status, 401)
+  assert.equal((await browser.post('/mg/api/account', { body: { action: 'login', username: 'compradora', password: 'uma-senha-bem-longa' } })).data.username, 'compradora')
+})
+
+// ---------------- Fashion of the Day ----------------
+
+test('Fashion of the Day: Top 10 às 20h, final até 21h, Top 20 com prêmio até 21h30, campeã registrada', async () => {
+  const day = '2026-12-01'
+  const tz = 'America/Sao_Paulo'
+  const saved = env.clock.t
+  env.clock.t = zonedToUtc(day, '20:10', tz)
+  const browser = env.client()
+  let clock = (await browser.get('/mg/api/daily-clock')).data
+  assert.equal(clock.final.open, true)
+  assert.equal(clock.final.prize, false)
+  assert.ok(clock.final.finalists.length >= 2 && clock.final.finalists.length <= 10)
+  let pair = (await browser.post('/mg/api/final/pair')).data
+  const winner = pair.a.id
+  pair = (await browser.post('/mg/api/final/vote?' + new URLSearchParams({ token: pair.token, winner }))).data
+  assert.ok(pair.token)
+  const reaction = await browser.post('/mg/api/prize/reaction?emoji=' + encodeURIComponent('🔥'))
+  assert.equal(reaction.data.mine, '🔥')
+  assert.equal((await browser.post('/mg/api/prize/reaction?emoji=abc')).status, 400)
+
+  env.clock.t = zonedToUtc(day, '21:05', tz)
+  clock = (await browser.get('/mg/api/daily-clock')).data
+  assert.equal(clock.final.prize, true)
+  assert.equal(clock.prize.open, true)
+  assert.ok(clock.final.finalists.length <= 20)
+
+  env.clock.t = zonedToUtc(day, '21:31', tz)
+  const ranking = (await browser.get('/mg/api/ranking')).data
+  const champion = ranking.daily.champions.find(entry => entry.day === day)
+  assert.ok(champion?.instagram, 'campeã do dia registrada')
+  assert.equal((await browser.post('/mg/api/final/pair')).status, 409, 'final fechada')
+  env.clock.t = saved
+})
+
+test('páginas: rotas principais renderizam com a UF e sem nome fixo de cidade', async () => {
+  const browser = env.client()
+  for (const path of ['/rs/', '/rs/ranking', '/rs/planos', '/rs/remover', '/rs/login', '/rs/modelo/verificar', '/rs/modelo']) {
+    const page = await browser.get(path)
+    assert.equal(page.status, 200, path)
+    assert.doesNotMatch(page.data, /Fashion BH|de BH|whoismorefashionbh/, path)
+  }
+  const removal = await browser.post('/rs/api/remove', { body: { subject: '@alguem', contact: 'a@b.com' } })
+  assert.equal(removal.status, 200)
+  const csrf = await browser.post('/rs/api/remove', { body: { subject: '@x', contact: 'y' }, headers: { origin: 'https://malicioso.example' } })
+  assert.equal(csrf.status, 403)
+})

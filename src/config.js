@@ -1,0 +1,70 @@
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import path from 'node:path'
+
+export const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+
+function readJson(file) {
+  return JSON.parse(readFileSync(path.join(ROOT, file), 'utf8'))
+}
+
+export function loadConfig(env = process.env) {
+  const site = readJson('config/states.json')
+  const terms = readJson('config/terms.json')
+  const states = site.states.map(state => ({ ...state, slug: state.slug.toLowerCase() }))
+  const bySlug = new Map(states.map(state => [state.slug, state]))
+  if (states.length !== 27) throw new Error('states.json deve ter as 27 UFs')
+
+  // LEGACY_DOMAINS="velho.com=mg,www.velho.com=mg" complementa legacyDomains do states.json
+  const legacyDomains = { ...(site.legacyDomains || {}) }
+  for (const pair of (env.LEGACY_DOMAINS || '').split(',').map(item => item.trim()).filter(Boolean)) {
+    const [host, slug] = pair.split('=')
+    if (host && slug) legacyDomains[host.toLowerCase()] = slug.toLowerCase()
+  }
+  // STATE_DOMAINS="fashionbh.com.br=mg,fashionsp.com.br=sp" — domínio próprio por UF
+  const domainMap = new Map()
+  for (const state of states) for (const domain of state.domains || []) domainMap.set(domain.toLowerCase(), state.slug)
+  for (const pair of (env.STATE_DOMAINS || '').split(',').map(item => item.trim()).filter(Boolean)) {
+    const [host, slug] = pair.split('=')
+    if (host && bySlug.has(slug?.toLowerCase())) domainMap.set(host.toLowerCase(), slug.toLowerCase())
+  }
+
+  const production = env.NODE_ENV === 'production'
+  return {
+    production,
+    port: Number(env.PORT || 3000),
+    dbPath: env.DB_PATH || path.join(ROOT, 'data', 'fashion.db'),
+    baseDomain: (env.BASE_DOMAIN || '').toLowerCase().replace(/^\.+/, ''),
+    publicScheme: env.PUBLIC_SCHEME || (production ? 'https' : 'http'),
+    adminPassword: env.ADMIN_PASSWORD || '',
+    secret: env.APP_SECRET || (production ? '' : 'dev-secret-nao-use-em-producao'),
+    gtmId: env.GTM_ID || '',
+    contactEmail: env.CONTACT_EMAIL || 'contato@example.com',
+    freeSwipes: Number(env.FREE_SWIPES || 40),
+    freeWindowMs: Number(env.FREE_WINDOW_MINUTES || 30) * 60_000,
+    paymentProvider: env.PAYMENT_PROVIDER || 'stub',
+    messagingProvider: env.MESSAGING_PROVIDER || 'console',
+    identityProvider: env.IDENTITY_PROVIDER || 'stub',
+    seedOnStart: env.SEED_ON_START === '1',
+    env,
+    states,
+    bySlug,
+    legacyDomains,
+    domainMap,
+    defaultState: site.defaultState || null,
+    schedule: site.schedule,
+    prices: site.prices,
+    plans: site.plans,
+    terms
+  }
+}
+
+export function termsFor(config, state) {
+  const fill = text => text
+    .replaceAll('{displayName}', state.displayName)
+    .replaceAll('{stateName}', state.name)
+    .replaceAll('{cityShort}', state.cityShort)
+    .replaceAll('{contactEmail}', config.contactEmail)
+    .replaceAll('{version}', config.terms.version)
+  return { version: config.terms.version, terms: fill(config.terms.terms), privacy: fill(config.terms.privacy) }
+}

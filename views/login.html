@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Entrar · {{siteTitle}}</title>
+<base href="{{baseHref}}">
+<style>
+@font-face{font-family:FashionDisplay;src:url(/static/ranking-display.ttf) format("truetype");font-display:swap}
+:root{font:16px system-ui,sans-serif;color:#46183e;background:#efd6ee;color-scheme:light}
+*{box-sizing:border-box}
+body{margin:0;min-height:100dvh;background:linear-gradient(145deg,#ffc9da,#f2d8ef 52%,#d5b3ed)}
+main{width:min(100% - 2rem,26rem);padding:clamp(1.1rem,6vw,3rem) 0;margin:auto}
+a{color:#63284f}a.back{display:inline-block;font-weight:750;text-decoration:none;background:#fff7fc;border-radius:999px;padding:.6rem .9rem}
+h1{font:800 clamp(2.3rem,10vw,4rem)/1 FashionDisplay,system-ui,sans-serif;text-transform:uppercase;margin:1rem 0}
+form{display:grid;gap:.9rem;padding:clamp(.95rem,4vw,1.5rem);background:#fff9fde8;border:1px solid #fff;border-radius:23px;box-shadow:0 12px 42px #71396e24}
+label{display:grid;gap:.35rem;font-weight:700}input,button{font:inherit;min-height:44px;border-radius:12px;padding:.65rem}
+input{width:100%;min-width:0;border:1px solid #c795b8;background:#fff;color:inherit}
+button{cursor:pointer;border:0;background:#662452;color:#fff;font-weight:750}
+button:disabled{opacity:.55;cursor:wait}
+.password-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:.35rem}
+.password-row button,.switch-mode{background:#fae7f4;color:#61254f;border:1px solid #e3bbd8}
+small,#status{color:#63284f}#status:empty{display:none}
+[hidden]{display:none!important}
+:focus-visible{outline:2px solid #963d84;outline-offset:2px}
+</style>
+<main>
+<a class="back" href="ranking">← Voltar ao ranking</a>
+<h1 id="title">Sua conta</h1>
+<form id="account">
+<label><span id="username-label">Usuário</span><input name="username" required minlength="3" maxlength="32" autocomplete="username" autocapitalize="none" spellcheck="false"></label>
+<label for="account-password">Senha</label>
+<div class="password-row"><input id="account-password" name="password" type="password" required minlength="12" maxlength="128" autocomplete="current-password"><button type="button" id="show-password" aria-controls="account-password" aria-pressed="false">Mostrar</button></div>
+<small id="password-help" hidden>Use pelo menos 12 caracteres.</small>
+<button type="submit" id="submit-account">Entrar</button>
+<button type="button" class="switch-mode" id="register">Criar conta</button>
+</form>
+<p id="status" role="status"></p>
+</main>
+<script>window.FASHION = {{{clientConfig}}}</script>
+<script type="module">
+const BASE = window.FASHION.base
+const form = document.querySelector('#account')
+const status = document.querySelector('#status')
+const query = new URLSearchParams(location.search)
+const admin = query.has('admin')
+const back = query.get('voltar')
+const swipePurchase = back === 'recarga' && query.get('compra')
+const register = document.querySelector('#register')
+const submit = document.querySelector('#submit-account')
+const reveal = document.querySelector('#show-password')
+const password = form.elements.password
+let action = 'login'
+if (back === 'modelo') {
+  document.querySelector('#title').textContent = 'Angel’s Area'
+  document.querySelector('#username-label').textContent = 'Instagram'
+  form.elements.username.placeholder = '@ do Instagram'
+}
+if (swipePurchase) document.querySelector('#title').textContent = 'Entre ou crie uma conta para receber seus swipes'
+if (admin) {
+  document.querySelector('#title').textContent = 'Painel administrativo'
+  document.querySelector('#register').hidden = true
+  form.elements.username.value = 'admin'
+  form.elements.username.readOnly = true
+}
+reveal.addEventListener('click', () => {
+  const visible = password.type === 'password'
+  password.type = visible ? 'text' : 'password'
+  reveal.textContent = visible ? 'Ocultar' : 'Mostrar'
+  reveal.setAttribute('aria-pressed', String(visible))
+})
+function toggleAccountMode() {
+  const registering = action === 'login'
+  action = registering ? 'register' : 'login'
+  submit.textContent = registering ? 'Criar conta' : 'Entrar'
+  register.textContent = registering ? 'Já tenho conta' : 'Criar conta'
+  password.autocomplete = registering ? 'new-password' : 'current-password'
+  document.querySelector('#password-help').hidden = !registering
+  status.textContent = ''
+  form.elements.username.focus()
+}
+register.addEventListener('click', toggleAccountMode)
+if (back === 'modelo' && !admin && query.get('cadastro') === '1') toggleAccountMode()
+form.addEventListener('submit', async event => {
+  event.preventDefault()
+  const body = new URLSearchParams(new FormData(form))
+  if (back === 'modelo') body.set('username', body.get('username').trim().replace(/^@/, ''))
+  body.set('action', action)
+  if (swipePurchase) body.set('swipePurchase', swipePurchase)
+  const buttons = form.querySelectorAll('button')
+  buttons.forEach(button => button.disabled = true)
+  status.textContent = ''
+  try {
+    const response = await fetch(BASE + '/api/account', { method: 'POST', body })
+    const data = await response.json()
+    if (!response.ok) throw new Error(data.error)
+    location.href = data.admin ? '/admin' : BASE + (swipePurchase ? '/?' + new URLSearchParams({ pagamento: 'retorno', compra: swipePurchase }) : back === 'modelo' ? '/modelo' : back === 'duelo' ? '/' : back === 'planos' ? '/planos' : '/ranking')
+  } catch (error) { status.textContent = error.message }
+  finally { buttons.forEach(button => button.disabled = false) }
+})
+</script>
+</html>
+
+
+

@@ -1,0 +1,333 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Angel’s Area · {{displayName}}</title>
+<base href="{{baseHref}}">
+<style>
+@font-face{font-family:FashionDisplay;src:url(/static/ranking-display.ttf) format("truetype");font-display:swap}
+:root{font:16px system-ui,sans-serif;color:#491745;background:#efd3ef;color-scheme:light}
+*{box-sizing:border-box}body{margin:0;min-height:100dvh;background:linear-gradient(145deg,#ffcbdc,#efd3ef 52%,#d2ade9)}
+main{width:min(100% - 2rem,32rem);margin:auto;padding:1.25rem 0 3rem}
+nav a{display:inline-block;background:#fff6fb;padding:.6rem .9rem;border-radius:30px;font-weight:800;color:inherit;text-decoration:none}
+h1,h2{font-family:FashionDisplay,system-ui,sans-serif;text-transform:uppercase;line-height:1.05;margin:0}
+h1{font-size:clamp(2.3rem,10vw,3.4rem);margin:1rem 0 .4rem}
+h2{font-size:1.55rem;margin-bottom:.5rem}
+.progress{display:flex;gap:6px;margin:.4rem 0 1rem}.progress span{flex:1;height:6px;border-radius:6px;background:#fff7fb99}
+.progress span[data-on]{background:#662452}
+section{background:#fff7fbe8;border:1px solid #fff;border-radius:20px;padding:1.1rem;box-shadow:0 8px 25px #71396e20}
+section[hidden],[hidden]{display:none!important}
+p{margin:.5rem 0;line-height:1.4}small{color:#76526f}
+form{display:grid;gap:.8rem;margin-top:.6rem}
+label{display:grid;gap:.35rem;font-weight:700}
+input[type=text],input[type=email],input[type=tel]{font:inherit;width:100%;min-height:48px;padding:.6rem .8rem;border:1px solid #bd86b5;border-radius:14px;background:#fff;color:inherit}
+.code{font-size:1.6rem;letter-spacing:.35em;text-align:center;font-variant-numeric:tabular-nums}
+.check{display:flex;gap:.6rem;align-items:flex-start;font-weight:600}.check input{width:22px;height:22px;margin:0;flex:none}
+button{font:inherit;min-height:48px;border:0;border-radius:30px;background:#662452;color:#fff;font-weight:800;padding:.7rem 1rem;cursor:pointer}
+button:disabled{opacity:.55;cursor:wait}
+.ghost{background:#fff5fb;color:#662452;border:1px solid #bd86b5}
+.link{background:none;color:#662452;text-decoration:underline;min-height:auto;padding:.3rem 0;font-weight:700}
+.danger{color:#942e31}
+.row{display:flex;gap:.5rem;flex-wrap:wrap}.row button{flex:1}
+details{background:#fff;border:1px solid #ead0e5;border-radius:14px;padding:.6rem .8rem}
+summary{font-weight:800;cursor:pointer}
+.doc{white-space:pre-wrap;font-size:.9rem;line-height:1.45;max-height:45vh;overflow:auto;margin:.5rem 0 0}
+.terms{white-space:pre-wrap;font-size:.92rem;line-height:1.45;max-height:50vh;overflow:auto;background:#fff;border:1px solid #ead0e5;border-radius:14px;padding:.8rem}
+#status{min-height:1.4em;font-weight:700;margin:.7rem 0 0}#status[data-error]{color:#942e31}
+.foot{margin-top:1rem;text-align:center}
+#signup-consent{padding:0;margin:0;border:0;min-inline-size:0}
+</style>
+<main>
+<nav><a href="./">Voltar aos duelos</a></nav>
+<h1>Angel’s Area</h1>
+<div class="progress" id="progress" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div>
+
+<section data-step="carregando"><p>Carregando…</p></section>
+
+<section data-step="inicio" hidden>
+<h2>Entrar ou criar conta</h2>
+<form data-action="inicio">
+<label>Seu @ do Instagram<input type="text" name="instagram" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="@seuperfil" required></label>
+<label>E-mail<input type="email" name="email" autocomplete="email" required></label>
+<fieldset id="signup-consent" hidden disabled><details><summary>Aviso de privacidade</summary><div class="doc" data-text="privacy"></div></details>
+<label class="check"><input type="checkbox" name="privacidade" required><span>Li o aviso de privacidade e autorizo o uso dos meus dados para a verificação.</span></label>
+</fieldset>
+<button>Continuar</button>
+</form>
+</section>
+
+<section data-step="login-codigo" hidden>
+<h2>Entrar</h2>
+<p>Mandamos um código para <strong data-field="email"></strong>.</p>
+<form data-action="entrar">
+<label>Código<input class="code" type="text" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" required></label>
+<button>Entrar</button>
+</form>
+<button class="link" type="button" data-go="inicio">Corrigir @ ou e-mail</button>
+</section>
+
+<section data-step="email-codigo" hidden>
+<h2>Seu e-mail</h2>
+<p>Digite o código que mandamos para <strong data-field="email"></strong>. Confira o spam.</p>
+<form data-action="email-codigo">
+<label>Código<input class="code" type="text" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" required></label>
+<button>Confirmar</button>
+</form>
+<button class="link" type="button" data-simple="reenviar">Reenviar código</button>
+</section>
+
+<section data-step="telefone" hidden>
+<h2>Seu celular</h2>
+<p>Vamos mandar um código por mensagem.</p>
+<form data-action="telefone">
+<label>Celular com DDD<input type="tel" name="phone" autocomplete="tel-national" inputmode="tel" placeholder="(31) 99999-9999" required></label>
+<button>Enviar código</button>
+</form>
+</section>
+
+<section data-step="telefone-codigo" hidden>
+<h2>Seu celular</h2>
+<p>Digite o código que mandamos para <strong data-field="phone"></strong>.</p>
+<form data-action="telefone-codigo">
+<label>Código<input class="code" type="text" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" required></label>
+<button>Confirmar</button>
+</form>
+<div class="row"><button class="link" type="button" data-simple="reenviar">Reenviar código</button><button class="link" type="button" data-go="telefone">Trocar número</button></div>
+</section>
+
+<section data-step="cpf" hidden>
+<h2>Seu CPF</h2>
+<p id="cpf-testing-note" hidden><strong>CPF simulado.</strong> Use o CPF de teste 529.982.247-25. Dados reais não conferem neste sandbox.</p>
+<p>Informe seu CPF para conferir o nome cadastrado e verificar se você tem 18 anos ou mais.</p>
+<form data-action="cpf">
+<label>CPF<input type="text" name="cpf" inputmode="numeric" autocomplete="off" placeholder="000.000.000-00" maxlength="14" required></label>
+<button>Confirmar</button>
+</form>
+<p><small data-field="cpfTries"></small></p>
+</section>
+
+<section data-step="cpf-confirmar" hidden>
+<h2>É você?</h2>
+<p><strong data-field="cpfName"></strong></p>
+<button type="button" data-simple="cpf-confirmar">Sim, sou eu</button>
+<button type="button" data-simple="cpf-corrigir">Não, corrigir CPF</button>
+</section>
+
+<section data-step="cpf-bloqueado" hidden>
+<h2>Não deu certo</h2>
+<p>As tentativas de verificar o CPF acabaram. Fale com o {{displayName}} pelo Instagram para continuar.</p>
+</section>
+
+<section data-step="termo" hidden>
+<h2>Termo de participação</h2>
+<p>Leia com calma. É ele que diz como sua foto aparece no site e como sair quando quiser.</p>
+<div class="terms" data-text="terms"></div>
+<form data-action="termo">
+<label class="check"><input type="checkbox" name="aceito" required><span>Li e aceito o termo de participação e uso de imagem.</span></label>
+<button>Aceito e quero participar</button>
+</form>
+</section>
+
+<section data-step="reaceite" hidden>
+<h2>O termo mudou</h2>
+<p>Para continuar no {{displayName}}, leia e aceite a nova versão.</p>
+<div class="terms" data-text="terms"></div>
+<form data-action="termo">
+<label class="check"><input type="checkbox" name="aceito" required><span>Li e aceito a nova versão do termo.</span></label>
+<button>Aceitar</button>
+</form>
+</section>
+
+<section data-step="foto" hidden>
+<h2>Sua foto</h2>
+<p>Escolha a foto que vai aparecer nos duelos. Ela passa por revisão antes de ser publicada e você pode trocar quando quiser.</p>
+<form data-upload>
+<label>Foto (JPG, PNG ou WEBP, até 6 MB)<input type="file" name="photo" accept="image/jpeg,image/png,image/webp" required></label>
+<img data-preview alt="Prévia da foto" hidden style="width:140px;aspect-ratio:4/5;object-fit:cover;border-radius:14px">
+<button>Enviar foto para revisão</button>
+</form>
+</section>
+
+<section data-step="em-revisao" hidden>
+<h2>Cadastro em revisão</h2>
+<p>Recebemos sua verificação. O vínculo com <strong data-field="instagram"></strong> será analisado antes de liberar a Angel’s Area.</p>
+<button class="ghost" type="button" data-refresh>Consultar status</button>
+</section>
+
+<section data-step="pronto" hidden>
+<h2>Tudo certo</h2>
+<p><strong data-field="instagram"></strong> está verificado e participando do {{displayName}}.</p>
+<button type="button" data-simple="area">Ir para a Angel’s Area</button>
+<details style="margin-top:1rem"><summary>Termo que você aceitou</summary><div class="doc" data-text="terms"></div></details>
+</section>
+
+<section data-step="menor" hidden>
+<h2>Só para maiores de 18</h2>
+<p>O {{displayName}} é só para maiores de 18 anos. Seu perfil não pode participar.</p>
+</section>
+
+<section data-step="recusado" hidden>
+<h2>Cadastro recusado</h2>
+<p>O vínculo com este perfil não foi aprovado.</p>
+</section>
+
+<section data-step="retirado" hidden>
+<h2>Verificação encerrada</h2>
+<p>Seu perfil não está mais participando. Se mudar de ideia, é só começar de novo.</p>
+<button type="button" data-simple="sair">Começar de novo</button>
+</section>
+
+<p id="status" role="status"></p>
+<div class="foot" id="withdraw" hidden><button class="link danger" type="button" data-withdraw>Retirar meu perfil</button></div>
+</main>
+<script>window.FASHION = {{{clientConfig}}}</script>
+<script type="module">
+const sections = [...document.querySelectorAll('[data-step]')]
+const status = document.querySelector('#status')
+const BASE = window.FASHION.base
+const order = { 'email-codigo': 1, telefone: 2, 'telefone-codigo': 2, cpf: 3, termo: 4, foto: 5, 'em-revisao': 5 }
+let state = null
+
+function say(message, error = false) {
+  status.textContent = message || ''
+  status.toggleAttribute('data-error', error)
+}
+
+function show(step) {
+  for (const section of sections) section.hidden = section.dataset.step !== step
+  const done = order[step === 'cpf-confirmar' ? 'cpf' : step] || (step === 'pronto' ? 6 : 0)
+  document.querySelectorAll('#progress span').forEach((bar, i) => bar.toggleAttribute('data-on', i < done))
+  const focus = document.querySelector(`[data-step="${step}"] input:not([type=checkbox])`)
+  if (focus && !focus.value) focus.focus({ preventScroll: true })
+}
+
+function render(next) {
+  document.getElementById('cpf-testing-note').hidden = !next.simulatedCpf
+  state = next
+  const consent = document.getElementById('signup-consent')
+  consent.hidden = consent.disabled = !next.needsConsent
+  document.querySelector('[data-action="inicio"] button').textContent = next.needsConsent ? 'Criar conta e enviar código' : 'Continuar'
+  if (next.needsConsent) {
+    consent.querySelector('details').open = true
+    consent.querySelector('input').focus()
+  }
+  for (const field of document.querySelectorAll('[data-field]')) {
+    const key = field.dataset.field
+    const value = key === 'instagram' ? '@' + (next.instagram || '') :
+      key === 'cpfTries' ? (next.cpfTriesLeft < 3 ? 'Tentativas restantes: ' + next.cpfTriesLeft : '') : next[key]
+    field.textContent = value || ''
+  }
+  for (const box of document.querySelectorAll('[data-text]')) box.textContent = box.dataset.text === 'terms' ? next.termsText : next.privacyText
+  document.querySelector('#withdraw').hidden = !next.instagram || ['inicio', 'login-codigo', 'menor', 'recusado', 'retirado'].includes(next.step)
+  document.querySelector('[data-withdraw]').textContent = ['pronto', 'reaceite'].includes(next.step) ? 'Retirar meu perfil' : 'Cancelar verificação'
+  show(next.step)
+}
+
+async function call(action, data = {}) {
+  const response = await fetch(BASE + '/api/verificacao', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action, ...data })
+  })
+  const result = await response.json()
+  if (!response.ok) throw new Error(result.error || 'Algo deu errado. Tente de novo.')
+  return result
+}
+
+async function run(action, data, button) {
+  if (button) button.disabled = true
+  say('')
+  try {
+    const next = await call(action, data)
+    if (next.redirect) { location.href = next.redirect; return }
+    render(next)
+    if (action === 'reenviar') say('Código reenviado.')
+  } catch (error) {
+    say(error.message, true)
+  } finally {
+    if (button) button.disabled = false
+  }
+}
+
+for (const form of document.querySelectorAll('form[data-action]')) {
+  form.addEventListener('submit', event => {
+    event.preventDefault()
+    const data = Object.fromEntries(new FormData(form))
+    for (const box of form.querySelectorAll('input[type=checkbox]:enabled')) data[box.name] = box.checked
+    if (form.dataset.action === 'entrar') Object.assign(data, { instagram: state.instagram, email: lastEmail })
+    if (form.dataset.action === 'termo') data.versao = state.termsVersion
+    if (form.dataset.action === 'cpf') form.elements.cpf.value = ''
+    if (form.dataset.action === 'inicio') lastEmail = data.email.trim().toLowerCase()
+    run(form.dataset.action, data, form.querySelector('button'))
+    for (const input of form.querySelectorAll('.code')) input.value = ''
+  })
+}
+let lastEmail = ''
+
+for (const button of document.querySelectorAll('[data-simple]')) {
+  button.addEventListener('click', () => run(button.dataset.simple, {}, button))
+}
+for (const button of document.querySelectorAll('[data-go]')) {
+  button.addEventListener('click', () => { say(''); show(button.dataset.go) })
+}
+for (const button of document.querySelectorAll('[data-refresh]')) {
+  button.addEventListener('click', async () => {
+    button.disabled = true
+    try {
+      const next = await (await fetch(BASE + '/api/verificacao')).json()
+      render(next)
+      if (next.step === 'em-revisao') say('Seu cadastro ainda está em revisão.')
+    } finally { button.disabled = false }
+  })
+}
+document.querySelector('[data-withdraw]').addEventListener('click', event => {
+  const text = state.step === 'pronto' || state.step === 'reaceite'
+    ? 'Retirar seu perfil do ' + window.FASHION.displayName + '? Sua foto sai dos duelos e do ranking agora.'
+    : 'Cancelar a verificação?'
+  if (confirm(text)) run('retirar', { confirmar: true }, event.currentTarget)
+})
+
+const upload = document.querySelector('[data-upload]')
+const preview = upload.querySelector('[data-preview]')
+upload.elements.photo.addEventListener('change', () => {
+  const file = upload.elements.photo.files[0]
+  preview.hidden = !file
+  if (file) preview.src = URL.createObjectURL(file)
+})
+upload.addEventListener('submit', async event => {
+  event.preventDefault()
+  const file = upload.elements.photo.files[0]
+  const button = upload.querySelector('button')
+  if (!file) return
+  button.disabled = true
+  say('Enviando foto…')
+  try {
+    const response = await fetch(BASE + '/api/verificacao/foto', { method: 'POST', headers: { 'Content-Type': file.type || 'application/octet-stream' }, body: file })
+    const result = await response.json()
+    if (!response.ok) throw new Error(result.error || 'Não foi possível enviar a foto.')
+    say('')
+    render(result)
+  } catch (error) { say(error.message, true) }
+  finally { button.disabled = false }
+})
+
+const cpf = document.querySelector('[name=cpf]')
+cpf.addEventListener('input', () => {
+  const d = cpf.value.replace(/\D/g, '').slice(0, 11)
+  cpf.value = d.replace(/^(\d{3})(\d)/, '$1.$2').replace(/^(\d{3})\.(\d{3})(\d)/, '$1.$2.$3').replace(/\.(\d{3})(\d{1,2})$/, '.$1-$2')
+})
+
+const params = new URLSearchParams(location.search)
+const preset = params.get('ig')
+if (preset) {
+  for (const input of document.querySelectorAll('[name=instagram]')) input.value = '@' + preset.replace(/^@/, '')
+}
+try {
+  const entrada = params.has('entrada') || params.has('entrar') ? '?entrada=1' : ''
+  const next = await (await fetch(BASE + '/api/verificacao' + entrada)).json()
+  if (next.redirect) location.replace(next.redirect)
+  else render(next)
+} catch {
+  say('Não foi possível carregar. Atualize a página.', true)
+}
+</script>
+</html>

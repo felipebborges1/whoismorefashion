@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="pt-BR">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Angel’s Area · {{displayName}}</title>
+<base href="{{baseHref}}">
+<style>
+@font-face{font-family:FashionDisplay;src:url(/static/ranking-display.ttf) format("truetype");font-display:swap}
+:root{font:16px system-ui,sans-serif;color:#491745;background:#efd3ef;color-scheme:light}
+*{box-sizing:border-box}body{margin:0;min-height:100dvh;background:linear-gradient(145deg,#ffcbdc,#efd3ef 52%,#d2ade9)}
+main{width:min(100% - 2rem,32rem);margin:auto;padding:1.25rem 0 3rem}
+nav{display:flex;justify-content:space-between;gap:.5rem}
+nav a{display:inline-block;background:#fff6fb;padding:.6rem .9rem;border-radius:30px;font-weight:800;color:inherit;text-decoration:none}
+h1,h2{font-family:FashionDisplay,system-ui,sans-serif;text-transform:uppercase;line-height:1.05;margin:0}
+h1{font-size:clamp(2.3rem,10vw,3.4rem);margin:1rem 0 .4rem}
+h2{font-size:1.55rem;margin-bottom:.5rem}
+section{background:#fff7fbe8;border:1px solid #fff;border-radius:20px;padding:1.1rem;box-shadow:0 8px 25px #71396e20;margin-top:1rem}
+[hidden]{display:none!important}
+p{margin:.5rem 0;line-height:1.4}small{color:#76526f}
+.me{display:grid;grid-template-columns:120px 1fr;gap:1rem;align-items:center}
+.me img{width:120px;aspect-ratio:4/5;object-fit:cover;border-radius:14px;border:3px solid #fff}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:.4rem;margin-top:.6rem;text-align:center}
+.stats div{background:#fff;border:1px solid #ead0e5;border-radius:12px;padding:.4rem}
+.stats strong{display:block;font:700 1.6rem/1 FashionDisplay,system-ui,sans-serif}
+.stats span{font-size:.7rem;text-transform:uppercase;letter-spacing:.08em}
+ol{list-style:none;padding:0;margin:.5rem 0 0;display:grid;gap:.5rem}
+ol li{display:grid;grid-template-columns:52px 1fr auto;gap:.7rem;align-items:center;background:#fff;border:1px solid #ead0e5;border-radius:12px;padding:.4rem .6rem}
+ol img{width:52px;height:62px;object-fit:cover;border-radius:8px}
+ol a{color:inherit;font-weight:750;overflow-wrap:anywhere}
+form{display:grid;gap:.8rem;margin-top:.6rem}
+label{display:grid;gap:.35rem;font-weight:700}
+button{font:inherit;min-height:48px;border:0;border-radius:30px;background:#662452;color:#fff;font-weight:800;padding:.7rem 1rem;cursor:pointer}
+button:disabled{opacity:.55;cursor:wait}
+.link{background:none;color:#662452;text-decoration:underline;min-height:auto;padding:.3rem 0;font-weight:700}
+.danger{color:#942e31}
+#status{min-height:1.4em;font-weight:700;margin:.7rem 0 0}#status[data-error]{color:#942e31}
+.foot{margin-top:1rem;text-align:center;display:flex;justify-content:center;gap:1.2rem;flex-wrap:wrap}
+</style>
+<main>
+<nav><a href="./">Voltar aos duelos</a><a href="ranking">Ranking</a></nav>
+<h1>Angel’s Area</h1>
+<p id="loading">Carregando…</p>
+
+<div id="area" hidden>
+<section>
+<div class="me"><img id="photo" alt="Sua foto atual">
+<div><h2 id="handle"></h2><p>Posição no ranking: <strong id="position"></strong></p><small id="boost"></small></div></div>
+<div class="stats"><div><strong id="rating"></strong><span>Pontos</span></div><div><strong id="wins"></strong><span>Vitórias</span></div><div><strong id="losses"></strong><span>Derrotas</span></div></div>
+</section>
+
+<section>
+<h2>Quem mais ganhou de você</h2>
+<p id="beaten-empty" hidden>Ninguém ganhou de você ainda. ✨</p>
+<ol id="beaten"></ol>
+</section>
+
+<section>
+<h2>Atualizar foto</h2>
+<p id="pending" hidden>Sua nova foto está em revisão. A atual continua no ar até a aprovação.</p>
+<form id="upload">
+<label>Nova foto (JPG, PNG ou WEBP, até 6 MB)<input type="file" name="photo" accept="image/jpeg,image/png,image/webp" required></label>
+<button>Enviar para revisão</button>
+</form>
+</section>
+</div>
+
+<p id="status" role="status"></p>
+<div class="foot" id="foot" hidden>
+<button class="link" type="button" id="logout">Sair</button>
+<button class="link danger" type="button" id="withdraw">Retirar meu perfil</button>
+</div>
+</main>
+<script>window.FASHION = {{{clientConfig}}}</script>
+<script type="module">
+const BASE = window.FASHION.base
+const byId = id => document.getElementById(id)
+const status = byId('status')
+const say = (message, error = false) => { status.textContent = message || ''; status.toggleAttribute('data-error', error) }
+const number = new Intl.NumberFormat('pt-BR')
+
+function render(data) {
+  if (data.redirect) { location.replace(data.redirect); return }
+  byId('loading').hidden = true
+  byId('area').hidden = false
+  byId('foot').hidden = false
+  byId('photo').src = data.photo
+  byId('handle').textContent = '@' + data.instagram
+  byId('position').textContent = data.position + 'º'
+  byId('rating').textContent = number.format(data.rating)
+  byId('wins').textContent = number.format(data.wins)
+  byId('losses').textContent = number.format(data.losses)
+  byId('boost').textContent = data.boostRemaining > 0 ? 'Impulso ativo: ' + data.boostRemaining + ' duelos extras' : ''
+  byId('pending').hidden = !data.pendingPhoto
+  byId('beaten-empty').hidden = data.beatenBy.length > 0
+  byId('beaten').replaceChildren(...data.beatenBy.map(profile => {
+    const item = document.createElement('li')
+    const image = document.createElement('img')
+    image.src = profile.photo
+    image.alt = 'Foto de ' + profile.name
+    image.loading = 'lazy'
+    const link = document.createElement('a')
+    link.href = 'https://www.instagram.com/' + encodeURIComponent(profile.instagram) + '/'
+    link.target = '_blank'
+    link.rel = 'noopener noreferrer'
+    link.textContent = '@' + profile.instagram
+    const count = document.createElement('small')
+    count.textContent = profile.count + (profile.count === 1 ? ' vez' : ' vezes')
+    item.append(image, link, count)
+    return item
+  }))
+}
+
+async function load() {
+  try {
+    const response = await fetch(BASE + '/api/modelo')
+    render(await response.json())
+  } catch { say('Não foi possível carregar. Atualize a página.', true) }
+}
+
+byId('upload').addEventListener('submit', async event => {
+  event.preventDefault()
+  const form = event.currentTarget
+  const file = form.elements.photo.files[0]
+  if (!file) return
+  const button = form.querySelector('button')
+  button.disabled = true
+  say('Enviando…')
+  try {
+    const response = await fetch(BASE + '/api/modelo/foto', { method: 'POST', headers: { 'Content-Type': file.type || 'application/octet-stream' }, body: file })
+    const data = await response.json()
+    if (!response.ok) throw new Error(data.error)
+    form.reset()
+    render(data)
+    say('Foto enviada. Ela entra no ar depois da revisão.')
+  } catch (error) { say(error.message || 'Não foi possível enviar.', true) }
+  finally { button.disabled = false }
+})
+
+async function action(name, extra = {}) {
+  const response = await fetch(BASE + '/api/verificacao', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: name, ...extra }) })
+  const data = await response.json()
+  if (!response.ok) throw new Error(data.error)
+  return data
+}
+byId('withdraw').addEventListener('click', async () => {
+  if (!confirm('Retirar seu perfil do ' + window.FASHION.displayName + '? Sua foto sai dos duelos e do ranking agora.')) return
+  try { await action('retirar', { confirmar: true }); location.replace(BASE + '/modelo/verificar') }
+  catch (error) { say(error.message, true) }
+})
+byId('logout').addEventListener('click', async () => {
+  try { await action('sair'); location.replace(BASE + '/') } catch (error) { say(error.message, true) }
+})
+load()
+</script>
+</html>
