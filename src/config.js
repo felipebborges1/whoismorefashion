@@ -33,7 +33,9 @@ export function loadConfig(env = process.env) {
   return {
     production,
     port: Number(env.PORT || 3000),
-    dbPath: env.DB_PATH || path.join(ROOT, 'data', 'fashion.db'),
+    // DATABASE_URL: file:... (dev/testes) ou libsql://...turso.io (produção). DB_PATH antigo ainda vale como file:.
+    databaseUrl: env.DATABASE_URL || 'file:' + (env.DB_PATH ? path.resolve(env.DB_PATH) : path.join(ROOT, 'data', 'fashion.db')),
+    databaseAuthToken: env.DATABASE_AUTH_TOKEN || '',
     baseDomain: (env.BASE_DOMAIN || '').toLowerCase().replace(/^\.+/, ''),
     publicScheme: env.PUBLIC_SCHEME || (production ? 'https' : 'http'),
     adminPassword: env.ADMIN_PASSWORD || '',

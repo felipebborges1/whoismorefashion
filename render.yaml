@@ -2,21 +2,19 @@ services:
   - type: web
     name: who-is-more-fashion
     runtime: node
-    plan: starter            # disco persistente exige plano pago
+    plan: free               # sem disco: os dados ficam no Turso (libSQL)
     buildCommand: npm install
     startCommand: npm start
     healthCheckPath: /healthz
-    disk:
-      name: dados
-      mountPath: /var/data
-      sizeGB: 1
     envVars:
       - key: NODE_ENV
         value: production
       - key: NODE_VERSION
         value: "22.13.0"
-      - key: DB_PATH
-        value: /var/data/fashion.db
+      - key: DATABASE_URL       # libsql://<banco>-<usuario>.turso.io
+        sync: false
+      - key: DATABASE_AUTH_TOKEN
+        sync: false
       - key: APP_SECRET
         generateValue: true
       - key: ADMIN_PASSWORD

@@ -46,11 +46,11 @@ export function stateResolver(config) {
   }
 }
 
-export function createApp(options = {}) {
+export async function createApp(options = {}) {
   const config = options.config || loadConfig(options.env)
   const ctx = {
     config,
-    db: options.db || openDatabase(options.dbPath || config.dbPath),
+    db: options.db || await openDatabase({ url: options.databaseUrl || config.databaseUrl, authToken: config.databaseAuthToken }),
     now: options.now || (() => Date.now()),
     log: options.log || console.log,
     payment: options.payment || createPayment(config),
@@ -59,6 +59,9 @@ export function createApp(options = {}) {
   }
   ctx.messaging = options.messaging || createMessaging(config, ctx.log)
   if (config.production && !config.secret) throw new Error('Defina APP_SECRET em produção.')
+  if (config.production && !ctx.db.remote) {
+    ctx.log('[aviso] DATABASE_URL aponta para arquivo local. No Render free o disco é apagado a cada deploy/reinício: use o Turso (libsql://...).')
+  }
 
   const app = express()
   app.locals.ctx = ctx
@@ -98,10 +101,13 @@ export function createApp(options = {}) {
     } catch (error) { next(error) }
   }
   const needState = (req, res, next) => (req.state ? next() : next(new HttpError(404, 'Estado não identificado.')))
-  const page = (template, pageName) => (req, res) => {
+  // Express 4 não captura promessas rejeitadas: todo handler assíncrono fora do wrap passa por aqui.
+  const handle = fn => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next)
+  const page = (template, pageName) => handle(async (req, res) => {
     if (!req.state) return res.status(404).send(render('estados', chooserVars(req)))
-    res.set('Cache-Control', 'no-store').type('html').send(render(template, stateVars(ctx, req, pageName)))
-  }
+    const vars = await stateVars(ctx, req, pageName)
+    res.set('Cache-Control', 'no-store').type('html').send(render(template, vars))
+  })
 
   // ---------- admin (global, todas as UFs) ----------
   app.get('/admin', (req, res) => res.type('html').send(render('admin', { authed: req.session?.admin ? '1' : '' })))
@@ -111,11 +117,13 @@ export function createApp(options = {}) {
   app.post('/api/admin/action', wrap(req => { requireAdmin(req); return adminAction(ctx, input(req)) }))
 
   // ---------- mídia (só perfis elegíveis são públicos) ----------
-  app.get('/media/:id', (req, res) => {
-    const photo = ctx.db.prepare('SELECT ph.id, ph.mime, ph.data, ph.profile_id FROM photos ph WHERE ph.id = ?').get(req.params.id)
+  app.get('/media/:id', handle(async (req, res) => {
+    // foto + "é pública?" numa consulta só
+    const photo = await ctx.db.get(`SELECT ph.id, ph.mime, ph.data, ph.profile_id,
+      EXISTS (SELECT 1 FROM profiles p WHERE p.id = ph.profile_id AND p.photo_id = ph.id AND ${ELIGIBLE}) AS public
+      FROM photos ph WHERE ph.id = :photo`, { photo: req.params.id, terms: config.terms.version })
     if (!photo) return res.status(404).end()
-    const isPublic = ctx.db.prepare(`SELECT 1 FROM profiles p WHERE p.id = :id AND p.photo_id = :photo AND ${ELIGIBLE}`)
-      .get({ id: photo.profile_id, photo: photo.id, terms: config.terms.version })
+    const isPublic = Boolean(photo.public)
     const owner = req.session?.profile_id && req.session.profile_id === photo.profile_id
     if (!isPublic && !owner && !req.session?.admin) return res.status(404).end()
     res.set({
@@ -123,7 +131,7 @@ export function createApp(options = {}) {
       'Cache-Control': isPublic ? 'public, max-age=300' : 'private, no-store',
       'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; sandbox"
     }).send(Buffer.from(photo.data))
-  })
+  }))
 
   // ---------- pagamentos ----------
   app.post('/api/webhooks/mercadopago', express.json(), wrap(async req => {
@@ -136,7 +144,7 @@ export function createApp(options = {}) {
       if (!signature.v1 || !safeEqual(signature.v1, expected)) throw new HttpError(401, 'Assinatura inválida.')
     }
     const event = await ctx.payment.parseWebhook(req)
-    if (event?.purchaseId) applyPaymentStatus(ctx, event.purchaseId, event.status, { amount: event.status === 'paid' ? event.amount : undefined })
+    if (event?.purchaseId) await applyPaymentStatus(ctx, event.purchaseId, event.status, { amount: event.status === 'paid' ? event.amount : undefined })
     return { ok: true }
   }))
 
@@ -145,14 +153,14 @@ export function createApp(options = {}) {
   api.use(needState)
 
   api.post('/pair', wrap(req => createPair(ctx, req.state, req.visitor, input(req).previous)))
-  api.post('/pair/release', wrap(req => { releasePair(ctx, req.state, req.visitor, input(req).token); return null }))
+  api.post('/pair/release', wrap(async req => { await releasePair(ctx, req.state, req.visitor, input(req).token); return null }))
   api.post('/vote', wrap(req => {
     const { token, winner } = input(req)
     return castVote(ctx, req.state, { visitor: req.visitor, accountId: req.session?.account_id, token, winner })
   }))
   api.get('/ranking', wrap(req => ranking(ctx, req.state, req.session?.account_id)))
-  api.get('/daily-clock', wrap(req => {
-    const { now, closesAt, final, prize } = daily(ctx, req.state)
+  api.get('/daily-clock', wrap(async req => {
+    const { now, closesAt, final, prize } = await daily(ctx, req.state)
     return { now, closesAt, final, prize }
   }))
   api.post('/final/pair', wrap(req => finalPair(ctx, req.state, req.visitor)))
@@ -160,7 +168,7 @@ export function createApp(options = {}) {
   api.get('/prize/reaction', wrap(req => reactions(ctx, req.state, req.visitor)))
   api.post('/prize/reaction', wrap(req => react(ctx, req.state, req.visitor, input(req).emoji)))
 
-  api.get('/account', wrap(req => ({ username: currentAccount(ctx, req)?.username || null })))
+  api.get('/account', wrap(async req => ({ username: (await currentAccount(ctx, req))?.username || null })))
   api.post('/account', wrap((req, res) => accountAction(ctx, req, res, input(req))))
 
   const campaignOf = body => {
@@ -172,8 +180,8 @@ export function createApp(options = {}) {
     const body = input(req)
     return startCheckout(ctx, req, { accountId: req.session?.account_id, tier: body.tier, campaign: campaignOf(body) })
   }))
-  api.get('/unlock', wrap(req => {
-    const status = purchaseStatus(ctx, req.session?.account_id, req.query.purchase)
+  api.get('/unlock', wrap(async req => {
+    const status = await purchaseStatus(ctx, req.session?.account_id, req.query.purchase)
     if (!status) throw new HttpError(404, 'Compra não encontrada.')
     return status
   }))
@@ -183,25 +191,26 @@ export function createApp(options = {}) {
   }))
 
   // "Indique uma fashion": só registra o @ para convite. NUNCA publica foto de terceiros.
-  api.post('/nominate', wrap(req => {
+  api.post('/nominate', wrap(async req => {
     const instagram = normalizeInstagram(input(req).subject)
     if (!instagram) throw new HttpError(400, 'Informe um @ do Instagram válido.')
-    const recent = ctx.db.prepare('SELECT COUNT(*) AS n FROM nominations WHERE visitor = ? AND created_at > ?').get(req.visitor, ctx.now() - 3_600_000).n
-    if (recent >= 10) throw new HttpError(429, 'Muitas indicações. Tente mais tarde.')
-    const live = ctx.db.prepare(`SELECT 1 FROM profiles p WHERE p.state = :state AND p.instagram = :instagram AND ${ELIGIBLE}`)
-      .get({ state: req.state.slug, instagram, terms: config.terms.version })
-    if (live) return { ok: true, message: '@' + instagram + ' já está no jogo.' }
-    ctx.db.prepare('INSERT INTO nominations (state, instagram, visitor, account_id, created_at) VALUES (?, ?, ?, ?, ?)')
-      .run(req.state.slug, instagram, req.visitor, req.session?.account_id || null, ctx.now())
+    const check = await ctx.db.get(`SELECT
+        (SELECT COUNT(*) FROM nominations WHERE visitor = :visitor AND created_at > :since) AS recent,
+        EXISTS (SELECT 1 FROM profiles p WHERE p.state = :state AND p.instagram = :instagram AND ${ELIGIBLE}) AS live`,
+    { visitor: req.visitor, since: ctx.now() - 3_600_000, state: req.state.slug, instagram, terms: config.terms.version })
+    if (check.recent >= 10) throw new HttpError(429, 'Muitas indicações. Tente mais tarde.')
+    if (check.live) return { ok: true, message: '@' + instagram + ' já está no jogo.' }
+    await ctx.db.run('INSERT INTO nominations (state, instagram, visitor, account_id, created_at) VALUES (?, ?, ?, ?, ?)',
+      [req.state.slug, instagram, req.visitor, req.session?.account_id || null, ctx.now()])
     return { ok: true, message: `Indicação recebida! Vamos convidar @${instagram}. A foto só entra no jogo se ela mesma se cadastrar na Angel’s Area e aceitar o termo.` }
   }))
-  api.post('/remove', wrap(req => {
+  api.post('/remove', wrap(async req => {
     const body = input(req)
     const subject = String(body.subject || '').trim().slice(0, 500)
     const contact = String(body.contact || '').trim().slice(0, 160)
     if (!subject || !contact) throw new HttpError(400, 'Preencha qual foto e seu contato.')
-    ctx.db.prepare('INSERT INTO removal_requests (state, subject, contact, reason, created_at) VALUES (?, ?, ?, ?, ?)')
-      .run(req.state.slug, subject, contact, String(body.reason || '').slice(0, 800) || null, ctx.now())
+    await ctx.db.run('INSERT INTO removal_requests (state, subject, contact, reason, created_at) VALUES (?, ?, ?, ?, ?)',
+      [req.state.slug, subject, contact, String(body.reason || '').slice(0, 800) || null, ctx.now()])
     return { ok: true }
   }))
 
@@ -211,19 +220,19 @@ export function createApp(options = {}) {
   const rawImage = express.raw({ type: () => true, limit: '7mb' })
   api.post('/verificacao/foto', rawImage, wrap(req => uploadPhoto(ctx, req, req.body)))
   api.get('/modelo', wrap(req => modelArea(ctx, req)))
-  api.post('/modelo/foto', rawImage, wrap(req => { uploadPhoto(ctx, req, req.body); return modelArea(ctx, req) }))
+  api.post('/modelo/foto', rawImage, wrap(async req => { await uploadPhoto(ctx, req, req.body); return modelArea(ctx, req) }))
 
   app.use('/api', api)
 
   // [STUB DEV] checkout simulado: aprova na hora e volta para o ranking.
-  app.get('/pagamento/simulado', needState, (req, res, next) => {
+  app.get('/pagamento/simulado', needState, handle(async (req, res, next) => {
     if (ctx.payment.name !== 'stub') return next(new HttpError(404, 'Indisponível.'))
-    const status = purchaseStatus(ctx, req.session?.account_id, req.query.compra)
+    const status = await purchaseStatus(ctx, req.session?.account_id, req.query.compra)
     if (!status) return next(new HttpError(404, 'Compra não encontrada.'))
-    applyPaymentStatus(ctx, req.query.compra, 'paid')
+    await applyPaymentStatus(ctx, req.query.compra, 'paid')
     ctx.log(`[DEV pagamento] compra ${req.query.compra} aprovada automaticamente (stub)`)
     res.redirect(303, `${req.base}/ranking?pagamento=retorno&compra=${encodeURIComponent(req.query.compra)}`)
-  })
+  }))
 
   // ---------- páginas ----------
   function chooserVars(req) {
@@ -231,9 +240,10 @@ export function createApp(options = {}) {
     const items = config.states.map(state => `<li><a href="${escapeHtml(link(state))}"><strong>${escapeHtml(state.uf)}</strong><span>${escapeHtml(state.displayName)}</span><small>${escapeHtml(state.capital)}</small></a></li>`).join('')
     return { items }
   }
-  app.get('/', (req, res) => {
+  const home = page('app', 'duelo')
+  app.get('/', (req, res, next) => {
     if (!req.state) return res.type('html').send(render('estados', chooserVars(req)))
-    return page('app', 'duelo')(req, res)
+    return home(req, res, next)
   })
   for (const [route, name] of [['ranking', 'ranking'], ['planos', 'planos'], ['remover', 'remover']]) {
     app.get(['/' + route, '/' + route + '.html'], page('app', name))
@@ -261,13 +271,15 @@ export function createApp(options = {}) {
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
 if (isMain) {
   const config = loadConfig()
-  const app = createApp({ config })
+  const app = await createApp({ config })
   if (config.seedOnStart) {
     const { seed } = await import('../scripts/seed.js')
-    seed(app.locals.ctx, { onlyIfEmpty: true })
+    await seed(app.locals.ctx, { onlyIfEmpty: true })
   }
   app.listen(config.port, () => {
-    console.log(`Who is More Fashion rodando em http://localhost:${config.port}  (pagamento: ${app.locals.ctx.payment.name}, mensagens: ${app.locals.ctx.messaging.name}, CPF: ${app.locals.ctx.identity.name})`)
+    const { db } = app.locals.ctx
+    const where = db.remote ? db.url.replace(/^(\w+:\/\/)([^/?]+).*$/, '$1$2') : db.url
+    console.log(`Who is More Fashion rodando em http://localhost:${config.port}  (banco: ${where}, pagamento: ${app.locals.ctx.payment.name}, mensagens: ${app.locals.ctx.messaging.name}, CPF: ${app.locals.ctx.identity.name})`)
     if (!config.baseDomain) console.log(`Sem BASE_DOMAIN: use prefixo de UF, ex. http://localhost:${config.port}/mg/`)
   })
 }

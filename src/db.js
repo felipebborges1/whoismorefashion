@@ -1,10 +1,13 @@
-import { DatabaseSync } from 'node:sqlite'
+import { createClient } from '@libsql/client'
 import { mkdirSync } from 'node:fs'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+// Banco via libSQL: arquivo local em dev/testes (file:...) ou Turso em produção (libsql://...turso.io).
+// Observação: as chaves estrangeiras NÃO são garantidas (no Turso cada requisição é uma conexão nova e o
+// PRAGMA foreign_keys é por conexão). O código não depende de ON DELETE CASCADE: apaga fotos etc. explicitamente.
 
 const schema = `
-PRAGMA foreign_keys = ON;
-
 CREATE TABLE IF NOT EXISTS accounts (
   id TEXT PRIMARY KEY,
   username TEXT NOT NULL UNIQUE COLLATE NOCASE,
@@ -195,21 +198,71 @@ CREATE TABLE IF NOT EXISTS removal_requests (
 );
 `
 
-export function openDatabase(file) {
-  if (file !== ':memory:') mkdirSync(path.dirname(file), { recursive: true })
-  const db = new DatabaseSync(file)
-  db.exec('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;')
-  db.exec(schema)
-  db.tx = fn => {
-    db.exec('BEGIN IMMEDIATE')
-    try {
-      const result = fn()
-      db.exec('COMMIT')
-      return result
-    } catch (error) {
-      db.exec('ROLLBACK')
-      throw error
-    }
+/** Converte uma linha do libSQL em objeto simples; BLOB (ArrayBuffer) vira Buffer. */
+function toObject(columns, row) {
+  const out = {}
+  for (let index = 0; index < columns.length; index++) {
+    const value = row[index]
+    out[columns[index]] = value instanceof ArrayBuffer ? Buffer.from(value) : value
   }
-  return db
+  return out
+}
+
+// undefined → NULL; inteiros JS → BigInt para irem como INTEGER (pelo protocolo remoto do Turso todo `number`
+// viaja como REAL; com BigInt o tipo fica igual ao do SQLite local).
+const arg = value => (value === undefined ? null : Number.isSafeInteger(value) ? BigInt(value) : value)
+function cleanArgs(args) {
+  if (args == null) return []
+  if (Array.isArray(args)) return args.map(arg)
+  const out = {}
+  for (const [key, value] of Object.entries(args)) out[key] = arg(value)
+  return out
+}
+
+/** Monta um statement para db.batch(): q('UPDATE ... WHERE id = ?', [id]) */
+export const q = (sql, args) => ({ sql, args: cleanArgs(args) })
+
+const shape = result => ({
+  rows: result.rows.map(row => toObject(result.columns, row)),
+  changes: result.rowsAffected,
+  lastInsertRowid: result.lastInsertRowid
+})
+
+/**
+ * Abre o banco e cria o schema. API (toda assíncrona):
+ *   db.get(sql, args) → primeira linha | undefined
+ *   db.all(sql, args) → linhas
+ *   db.run(sql, args) → { changes, lastInsertRowid }
+ *   db.batch([q(...), ...], 'write') → [{ rows, changes }] — atômico (uma transação, UMA ida ao servidor)
+ * args: array (para ?) ou objeto (para :nome).
+ */
+export async function openDatabase({ url, authToken } = {}) {
+  if (!url) throw new Error('Defina DATABASE_URL (ex.: file:./data/fashion.db ou libsql://seu-banco.turso.io).')
+  const local = url.startsWith('file:')
+  if (local && !url.includes(':memory:')) {
+    const file = url.startsWith('file://') ? fileURLToPath(url) : url.slice('file:'.length).split('?')[0]
+    mkdirSync(path.dirname(path.resolve(file)), { recursive: true })
+  }
+  const client = createClient({ url, authToken: authToken || undefined })
+  if (local) await client.executeMultiple('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;')
+  await client.executeMultiple(schema)
+
+  const execute = async (sql, args) => shape(await client.execute({ sql, args: cleanArgs(args) }))
+  return {
+    client,
+    url,
+    remote: !local,
+    async get(sql, args) { return (await execute(sql, args)).rows[0] },
+    async all(sql, args) { return (await execute(sql, args)).rows },
+    async run(sql, args) {
+      const { changes, lastInsertRowid } = await execute(sql, args)
+      return { changes, lastInsertRowid }
+    },
+    async batch(statements, mode = 'write') {
+      const list = statements.filter(Boolean)
+      if (!list.length) return []
+      return (await client.batch(list, mode)).map(shape)
+    },
+    close() { client.close() }
+  }
 }

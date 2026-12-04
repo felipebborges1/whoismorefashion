@@ -5,7 +5,7 @@ import { zonedToUtc } from '../src/time.js'
 
 let env
 before(async () => { env = await startApp() })
-after(() => env.close())
+after(() => env?.close())
 const tick = (ms = 1000) => { env.clock.t += ms }
 
 // ---------------- voto ----------------
@@ -121,10 +121,13 @@ test('consentimento: indicação não publica; só entra após 18+, termo, foto 
   assert.equal(r.data.step, 'em-revisao')
   assert.ok(!(await handles()).includes('nova.fashion'), 'em revisão ainda não aparece')
 
-  const profile = env.ctx.db.prepare("SELECT * FROM profiles WHERE instagram = 'nova.fashion'").get()
+  const profile = await env.ctx.db.get("SELECT * FROM profiles WHERE instagram = 'nova.fashion'")
   const photoUrl = '/media/' + profile.pending_photo_id
   assert.equal((await visitor.get(photoUrl)).status, 404, 'foto em revisão não é pública')
-  assert.equal((await angel.get(photoUrl)).status, 200, 'a dona vê a própria foto')
+  const own = await angel.get(photoUrl)
+  assert.equal(own.status, 200, 'a dona vê a própria foto')
+  assert.equal(own.headers['content-type'], 'image/png')
+  assert.ok(own.raw.equals(PNG), 'BLOB volta byte a byte igual ao enviado')
 
   const admin = env.client()
   assert.equal((await admin.post('/api/admin/action', { json: { kind: 'profile', id: profile.id, action: 'approve' } })).status, 401)
@@ -135,14 +138,14 @@ test('consentimento: indicação não publica; só entra após 18+, termo, foto 
 
   // agora está elegível (sem limite pago, contamos pelo banco)
   const { isEligible } = await import('../src/profiles.js')
-  assert.ok(isEligible(env.ctx, profile.id, 'mg'))
+  assert.ok(await isEligible(env.ctx, profile.id, 'mg'))
   assert.equal((await visitor.get(photoUrl)).status, 200, 'aprovada: foto pública')
   assert.equal((await angel.get('/mg/api/verificacao')).data.step, 'pronto')
   assert.equal((await angel.get('/mg/api/modelo')).data.instagram, 'nova.fashion')
 
   r = await angel.post('/mg/api/verificacao', { json: { action: 'retirar', confirmar: true } })
   assert.equal(r.data.step, 'retirado')
-  assert.ok(!isEligible(env.ctx, profile.id, 'mg'), 'retirada tira do jogo na hora')
+  assert.ok(!(await isEligible(env.ctx, profile.id, 'mg')), 'retirada tira do jogo na hora')
   assert.equal((await visitor.get(photoUrl)).status, 404, 'foto apagada')
   for (let i = 0; i < 20; i++) {
     const pair = (await visitor.post('/mg/api/pair')).data
@@ -154,15 +157,15 @@ test('consentimento: menor de 18 é barrada e mudança de termo tira do jogo at�
   const minor = env.client()
   const r = await verify(minor, 'menor.teste', '111.444.777-35')
   assert.equal(r.data.step, 'menor')
-  assert.equal(env.ctx.db.prepare("SELECT status FROM profiles WHERE instagram = 'menor.teste'").get().status, 'minor')
+  assert.equal((await env.ctx.db.get("SELECT status FROM profiles WHERE instagram = 'menor.teste'")).status, 'minor')
 
   const { isEligible } = await import('../src/profiles.js')
-  const seeded = env.ctx.db.prepare("SELECT id FROM profiles WHERE state = 'sp' LIMIT 1").get().id
-  assert.ok(isEligible(env.ctx, seeded, 'sp'))
+  const seeded = (await env.ctx.db.get("SELECT id FROM profiles WHERE state = 'sp' LIMIT 1")).id
+  assert.ok(await isEligible(env.ctx, seeded, 'sp'))
   const original = env.ctx.config.terms.version
   env.ctx.config.terms.version = '2099-01-01'
   try {
-    assert.ok(!isEligible(env.ctx, seeded, 'sp'), 'termo antigo = fora dos duelos')
+    assert.ok(!(await isEligible(env.ctx, seeded, 'sp')), 'termo antigo = fora dos duelos')
     assert.equal((await env.client().post('/sp/api/pair')).status, 204)
   } finally { env.ctx.config.terms.version = original }
 })
@@ -181,7 +184,7 @@ test('paywall: Top 7 grátis, login obrigatório, compra por UF, limite de swipe
   assert.equal((await browser.post('/mg/api/account', { body: { action: 'register', username: 'compradora', password: 'curta' } })).status, 400)
   const reg = await browser.post('/mg/api/account', { body: { action: 'register', username: 'compradora', password: 'uma-senha-bem-longa' } })
   assert.equal(reg.status, 200)
-  const hash = env.ctx.db.prepare("SELECT password_hash FROM accounts WHERE username = 'compradora'").get().password_hash
+  const hash = (await env.ctx.db.get("SELECT password_hash FROM accounts WHERE username = 'compradora'")).password_hash
   assert.match(hash, /^scrypt\$/)
 
   // swipes grátis (FREE_SWIPES=5 no teste) acabam
@@ -233,7 +236,7 @@ test('paywall: Top 7 grátis, login obrigatório, compra por UF, limite de swipe
   assert.equal(bad.status, 404)
   const boost = await browser.post('/mg/api/boost', { body: { handle: '@exemplo.mg01' } })
   await browser.get(boost.data.url)
-  assert.equal(env.ctx.db.prepare("SELECT boost_remaining FROM profiles WHERE instagram = 'exemplo.mg01'").get().boost_remaining >= 49, true)
+  assert.equal((await env.ctx.db.get("SELECT boost_remaining FROM profiles WHERE instagram = 'exemplo.mg01'")).boost_remaining >= 49, true)
 
   // login/logout
   assert.equal((await browser.post('/mg/api/account', { body: { action: 'logout' } })).status, 200)
@@ -287,4 +290,53 @@ test('páginas: rotas principais renderizam com a UF e sem nome fixo de cidade',
   assert.equal(removal.status, 200)
   const csrf = await browser.post('/rs/api/remove', { body: { subject: '@x', contact: 'y' }, headers: { origin: 'https://malicioso.example' } })
   assert.equal(csrf.status, 403)
+})
+
+// ---------------- atomicidade (batch) ----------------
+
+test('atomicidade: votos simultâneos no mesmo duelo contam uma vez; pagamento repetido soma o impulso uma vez', async () => {
+  const browser = env.client()
+  tick(60_000)
+  const duel = (await browser.post('/mg/api/pair')).data
+  const rating = async () => (await env.ctx.db.get('SELECT wins FROM profiles WHERE id = ?', [duel.a.id])).wins
+  const winsBefore = await rating()
+  const votesBefore = (await env.ctx.db.get('SELECT COUNT(*) AS n FROM votes')).n
+  const query = '/mg/api/vote?' + new URLSearchParams({ token: duel.token, winner: duel.a.id })
+  const results = await Promise.all([browser.post(query), browser.post(query), browser.post(query)])
+  assert.equal(results.filter(r => r.status === 200).length, 1, 'só um voto aceito')
+  assert.equal((await env.ctx.db.get('SELECT COUNT(*) AS n FROM votes')).n, votesBefore + 1)
+  assert.equal(await rating(), winsBefore + 1)
+  // direto na função: as leituras dos três acontecem antes de qualquer escrita; só a "reivindicação" do batch segura
+  const { castVote } = await import('../src/game.js')
+  tick(60_000)
+  const second = (await browser.post('/mg/api/pair')).data
+  const visitor = browser.jar.get('vid')
+  const outcomes = await Promise.allSettled([1, 2, 3].map(() => castVote(env.ctx, env.ctx.config.bySlug.get('mg'), { visitor, token: second.token, winner: second.b.id })))
+  assert.equal(outcomes.filter(o => o.status === 'fulfilled').length, 1)
+  assert.ok(outcomes.filter(o => o.status === 'rejected').every(o => o.reason.status === 409))
+  assert.equal((await env.ctx.db.get('SELECT COUNT(*) AS n FROM votes')).n, votesBefore + 2)
+
+  const { applyPaymentStatus } = await import('../src/purchases.js')
+  const buyer = env.client()
+  await buyer.post('/mg/api/account', { body: { action: 'register', username: 'impulso.duplo', password: 'senha-bem-longa-123' } })
+  const target = await env.ctx.db.get("SELECT id, boost_remaining FROM profiles WHERE instagram = 'exemplo.mg02'")
+  const checkout = (await buyer.post('/mg/api/boost', { body: { handle: '@exemplo.mg02' } })).data
+  await Promise.all([1, 2, 3].map(() => applyPaymentStatus(env.ctx, checkout.purchase, 'paid')))
+  const after = await env.ctx.db.get('SELECT boost_remaining FROM profiles WHERE id = ?', [target.id])
+  assert.equal(after.boost_remaining, target.boost_remaining + env.ctx.config.plans.boostDuels)
+})
+
+test('reinício: o fechamento do dia é calculado sob demanda (sem timer), inclusive num processo novo', async () => {
+  const { startApp } = await import('./helpers.js')
+  const day = '2026-12-02'
+  const tz = 'America/Sao_Paulo'
+  const fresh = await startApp({ seedStates: ['mg'], at: '2026-12-02T15:00:00Z' })
+  try {
+    assert.equal((await fresh.ctx.db.get('SELECT COUNT(*) AS n FROM daily_results')).n, 0, 'nada fechado antes de alguém consultar')
+    fresh.clock.t = zonedToUtc(day, '21:31', tz)
+    const ranking = (await fresh.client().get('/mg/api/ranking')).data
+    assert.ok(ranking.daily.champions.find(entry => entry.day === day)?.instagram, 'campeã calculada na primeira consulta após o fechamento')
+    const again = (await fresh.client().get('/mg/api/ranking')).data
+    assert.deepEqual(again.daily.champions, ranking.daily.champions, 'idempotente')
+  } finally { await fresh.close() }
 })

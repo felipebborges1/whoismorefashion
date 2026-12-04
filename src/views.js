@@ -17,7 +17,7 @@ export function render(name, vars) {
     .replace(/\{\{(\w+)\}\}/g, (_, key) => escapeHtml(vars[key] ?? ''))
 }
 
-export function stateVars(ctx, req, page) {
+export async function stateVars(ctx, req, page) {
   const state = req.state
   const client = {
     base: req.base, page, slug: state.slug, uf: state.uf, stateName: state.name, displayName: state.displayName,
@@ -37,7 +37,7 @@ export function stateVars(ctx, req, page) {
     priceLifetime: formatBRL(ctx.config.prices.lifetime),
     priceBoost: formatBRL(ctx.config.prices.boost),
     boostDuels: ctx.config.plans.boostDuels,
-    profileCount: countEligible(ctx, state.slug),
+    profileCount: await countEligible(ctx, state.slug),
     clientConfig: JSON.stringify(client).replace(/</g, '\\u003c')
   }
 }

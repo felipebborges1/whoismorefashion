@@ -1,4 +1,7 @@
 import http from 'node:http'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
 import { createApp } from '../src/server.js'
 import { loadConfig } from '../src/config.js'
 import { consoleMessaging } from '../src/adapters/messaging.js'
@@ -11,12 +14,20 @@ export async function startApp({ env = {}, seedStates = ['mg', 'sp'], at = '2026
   const clock = { t: Date.parse(at) }
   const config = loadConfig({ NODE_ENV: 'test', ADMIN_PASSWORD: 'senha-admin-de-teste', FREE_SWIPES: '5', ...env })
   const messaging = consoleMessaging(() => {})
-  const app = createApp({ config, dbPath: ':memory:', now: () => clock.t, messaging, log: () => {} })
+  // Banco em arquivo temporário (file:). TEST_DATABASE_URL permite rodar a suíte contra um sqld/Turso local.
+  const dir = process.env.TEST_DATABASE_URL ? null : mkdtempSync(path.join(tmpdir(), 'fashion-test-'))
+  const databaseUrl = process.env.TEST_DATABASE_URL || 'file:' + path.join(dir, 'test.db')
+  const app = await createApp({ config, databaseUrl, now: () => clock.t, messaging, log: () => {} })
   const ctx = app.locals.ctx
-  if (seedStates.length) seed(ctx, { states: seedStates })
+  if (seedStates.length) await seed(ctx, { states: seedStates })
   const server = await new Promise(resolve => { const s = app.listen(0, () => resolve(s)) })
   const port = server.address().port
-  return { app, ctx, clock, messaging, port, close: () => new Promise(resolve => server.close(resolve)), client: (host) => client(port, host) }
+  const close = async () => {
+    await new Promise(resolve => server.close(resolve))
+    ctx.db.close()
+    if (dir) rmSync(dir, { recursive: true, force: true })
+  }
+  return { app, ctx, clock, messaging, port, close, client: (host) => client(port, host) }
 }
 
 /** Cliente HTTP com cookie jar (um por "navegador"). */

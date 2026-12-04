@@ -1,4 +1,5 @@
 import { id, sha256, hashPassword, verifyPassword, safeEqual, HttpError } from './util.js'
+import { q } from './db.js'
 
 const SESSION_DAYS = 60
 const YEAR = 365 * 86_400_000
@@ -20,35 +21,41 @@ export function setCookie(req, res, name, value, maxAgeMs) {
 
 /** Middleware: visitante anônimo (cookie essencial "vid") + sessão ("sid") se existir. */
 export function sessionMiddleware(ctx) {
-  return (req, res, next) => {
-    const cookies = parseCookies(req)
-    let visitor = cookies.vid
-    if (!visitor || !/^[\w-]{16,40}$/.test(visitor)) {
-      visitor = id(16)
-      setCookie(req, res, 'vid', visitor, YEAR)
-    }
-    req.visitor = visitor
-    req.session = null
-    if (cookies.sid) {
-      const row = ctx.db.prepare('SELECT * FROM sessions WHERE id = ?').get(sha256(cookies.sid))
-      if (row && row.expires_at > ctx.now()) req.session = row
-    }
-    next()
+  return async (req, res, next) => {
+    try {
+      await loadSession(ctx, req, res)
+      next()
+    } catch (error) { next(error) }
   }
 }
 
-export function ensureSession(ctx, req, res, fields = {}) {
+async function loadSession(ctx, req, res) {
+  const cookies = parseCookies(req)
+  let visitor = cookies.vid
+  if (!visitor || !/^[\w-]{16,40}$/.test(visitor)) {
+    visitor = id(16)
+    setCookie(req, res, 'vid', visitor, YEAR)
+  }
+  req.visitor = visitor
+  req.session = null
+  if (cookies.sid) {
+    const row = await ctx.db.get('SELECT * FROM sessions WHERE id = ?', [sha256(cookies.sid)])
+    if (row && row.expires_at > ctx.now()) req.session = row
+  }
+}
+
+export async function ensureSession(ctx, req, res, fields = {}) {
   if (req.session && !fields.rotate) {
     const updates = Object.entries(fields).filter(([key]) => ['account_id', 'profile_id', 'admin'].includes(key))
-    for (const [key, value] of updates) {
-      ctx.db.prepare(`UPDATE sessions SET ${key} = ? WHERE id = ?`).run(value, req.session.id)
-      req.session[key] = value
+    if (updates.length) {
+      await ctx.db.run(`UPDATE sessions SET ${updates.map(([key]) => key + ' = ?').join(', ')} WHERE id = ?`,
+        [...updates.map(([, value]) => value), req.session.id])
+      for (const [key, value] of updates) req.session[key] = value
     }
     return req.session
   }
   // cria sessão nova (e rotaciona o token no login), preservando o vínculo anterior
   const previous = req.session || {}
-  if (req.session) ctx.db.prepare('DELETE FROM sessions WHERE id = ?').run(req.session.id)
   const token = id(32)
   const row = {
     id: sha256(token),
@@ -58,13 +65,17 @@ export function ensureSession(ctx, req, res, fields = {}) {
     created_at: ctx.now(),
     expires_at: ctx.now() + SESSION_DAYS * 86_400_000
   }
-  ctx.db.prepare('INSERT INTO sessions (id, account_id, profile_id, admin, created_at, expires_at) VALUES (:id, :account_id, :profile_id, :admin, :created_at, :expires_at)').run(row)
+  await ctx.db.batch([
+    req.session ? q('DELETE FROM sessions WHERE id = ?', [req.session.id]) : null,
+    q('INSERT INTO sessions (id, account_id, profile_id, admin, created_at, expires_at) VALUES (:id, :account_id, :profile_id, :admin, :created_at, :expires_at)', row)
+  ], 'write')
   setCookie(req, res, 'sid', token, SESSION_DAYS * 86_400_000)
   req.session = row
   return row
 }
 
-// Limite simples de tentativas de login (memória; suficiente para uma instância).
+// Limite simples de tentativas de login (memória; suficiente para uma instância). Zera quando o serviço
+// reinicia/dorme (Render free) — aceitável: é só um freio contra força bruta, não guarda dado de negócio.
 const attempts = new Map()
 function throttle(key, now) {
   const entry = attempts.get(key)
@@ -76,7 +87,7 @@ function throttle(key, now) {
 export async function accountAction(ctx, req, res, body) {
   const action = body.action || 'login'
   if (action === 'logout') {
-    if (req.session) ctx.db.prepare('DELETE FROM sessions WHERE id = ?').run(req.session.id)
+    if (req.session) await ctx.db.run('DELETE FROM sessions WHERE id = ?', [req.session.id])
     setCookie(req, res, 'sid', '', 0)
     return { ok: true }
   }
@@ -87,26 +98,28 @@ export async function accountAction(ctx, req, res, body) {
     if (action !== 'login' || !ctx.config.adminPassword || !safeEqual(password, ctx.config.adminPassword)) {
       throw new HttpError(401, 'Usuário ou senha incorretos.')
     }
-    ensureSession(ctx, req, res, { rotate: true, admin: 1 })
+    await ensureSession(ctx, req, res, { rotate: true, admin: 1 })
     return { ok: true, admin: true }
   }
   if (!/^[a-zA-Z0-9._-]{3,32}$/.test(username)) throw new HttpError(400, 'Usuário: 3 a 32 letras, números, ponto, hífen ou _.')
   if (password.length < 12) throw new HttpError(400, 'A senha precisa ter pelo menos 12 caracteres.')
   if (password.length > 128) throw new HttpError(400, 'Senha longa demais.')
   if (action === 'register') {
-    if (ctx.db.prepare('SELECT 1 FROM accounts WHERE username = ?').get(username)) throw new HttpError(409, 'Esse usuário já existe.')
+    if (await ctx.db.get('SELECT 1 FROM accounts WHERE username = ?', [username])) throw new HttpError(409, 'Esse usuário já existe.')
     const account = { id: id(12), username, password_hash: await hashPassword(password), created_at: ctx.now() }
-    ctx.db.prepare('INSERT INTO accounts (id, username, password_hash, created_at) VALUES (:id, :username, :password_hash, :created_at)').run(account)
-    ensureSession(ctx, req, res, { rotate: true, account_id: account.id })
+    // INSERT OR IGNORE: se outro cadastro com o mesmo nome entrou durante o hash, responde 409 em vez de 500
+    const inserted = await ctx.db.run('INSERT OR IGNORE INTO accounts (id, username, password_hash, created_at) VALUES (:id, :username, :password_hash, :created_at)', account)
+    if (!inserted.changes) throw new HttpError(409, 'Esse usuário já existe.')
+    await ensureSession(ctx, req, res, { rotate: true, account_id: account.id })
     return { ok: true, username }
   }
-  const account = ctx.db.prepare('SELECT * FROM accounts WHERE username = ?').get(username)
+  const account = await ctx.db.get('SELECT * FROM accounts WHERE username = ?', [username])
   if (!account || !(await verifyPassword(password, account.password_hash))) throw new HttpError(401, 'Usuário ou senha incorretos.')
-  ensureSession(ctx, req, res, { rotate: true, account_id: account.id })
+  await ensureSession(ctx, req, res, { rotate: true, account_id: account.id })
   return { ok: true, username: account.username }
 }
 
-export function currentAccount(ctx, req) {
+export async function currentAccount(ctx, req) {
   if (!req.session?.account_id) return null
-  return ctx.db.prepare('SELECT id, username FROM accounts WHERE id = ?').get(req.session.account_id) || null
+  return (await ctx.db.get('SELECT id, username FROM accounts WHERE id = ?', [req.session.account_id])) || null
 }

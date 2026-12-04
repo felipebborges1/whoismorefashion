@@ -4,7 +4,7 @@ Clone full-stack do Who is More Fashion BH, agora com **um único código para o
 Duelos de looks (swipe), ranking com planos pagos, impulso de perfil, Fashion of the Day com final do Top 20 e prêmio,
 contas com senha, Angel’s Area (verificação 18+ e termo de imagem), pedidos de remoção e painel admin.
 
-- Node.js ≥ 22.13 · Express · SQLite nativo do Node (`node:sqlite`, sem compilação)
+- Node.js ≥ 22.13 · Express · libSQL (`@libsql/client`): arquivo SQLite local em dev/testes e **Turso** em produção
 - Front-end: o mesmo HTML/CSS/JS do site atual, parametrizado por estado (fonte, fundo e textos reaproveitados)
 
 ## Rodar localmente
@@ -18,7 +18,12 @@ npm start           # http://localhost:3000
 Sem `BASE_DOMAIN` o estado vem do caminho: `http://localhost:3000/mg/`, `/sp/`, `/ba/`…
 A raiz `/` mostra a escolha de estado. Painel: `http://localhost:3000/admin` (defina `ADMIN_PASSWORD`).
 
-Testes: `npm test` (voto, isolamento por estado, fuso, trava de consentimento, paywall, Fashion of the Day, páginas).
+Testes: `npm test` (voto, isolamento por estado, fuso, trava de consentimento, paywall, Fashion of the Day, páginas,
+atomicidade dos votos/pagamentos, fechamento do dia sob demanda). Cada teste usa um banco `file:` temporário;
+`TEST_DATABASE_URL=http://127.0.0.1:8080 npm test` roda a suíte contra um servidor libSQL (sqld / `turso dev`).
+
+Em dev o banco é o arquivo `./data/fashion.db` (padrão de `DATABASE_URL`). Para usar o Turso também em dev, coloque
+`DATABASE_URL` e `DATABASE_AUTH_TOKEN` no `.env`.
 
 Copie `.env.example` para `.env` e ajuste — o `npm start` carrega o `.env` sozinho.
 
@@ -84,17 +89,57 @@ Um perfil **só aparece** em duelos, ranking, finais e no endereço público da 
 ## Variáveis de ambiente
 
 Veja `.env.example` (todas comentadas). As essenciais em produção:
-`NODE_ENV=production`, `APP_SECRET`, `ADMIN_PASSWORD`, `DB_PATH=/var/data/fashion.db`, `BASE_DOMAIN`,
+`NODE_ENV=production`, `APP_SECRET`, `ADMIN_PASSWORD`, `DATABASE_URL` + `DATABASE_AUTH_TOKEN` (Turso), `BASE_DOMAIN`,
 `PUBLIC_SCHEME=https`, `PAYMENT_PROVIDER=mercadopago` + `MP_ACCESS_TOKEN` + `MP_WEBHOOK_SECRET`,
 `MESSAGING_PROVIDER=http` + chaves, `IDENTITY_PROVIDER=http` + chaves, `CONTACT_EMAIL`, `GTM_ID`.
 
-## Deploy no Render
+## Banco no Turso (grátis)
 
-1. Suba o projeto para um repositório Git e, no Render, crie **New → Blueprint** apontando para ele (usa `render.yaml`),
-   ou **New → Web Service**: Build `npm install`, Start `npm start`, Health check `/healthz`.
-2. Adicione um **Disk** montado em `/var/data` (o SQLite precisa de disco persistente; exige plano pago) e `DB_PATH=/var/data/fashion.db`.
-3. Preencha as variáveis marcadas `sync: false`. Rode **uma instância só** (SQLite + limitador de login em memória).
+O Render free **não tem disco persistente** (o sistema de arquivos é apagado a cada deploy/reinício), então os dados —
+inclusive as fotos, que ficam como BLOB no banco — vão para o **Turso** (SQLite/libSQL na nuvem, plano free).
+
+**Pelo terminal (Turso CLI):**
+
+```bash
+# instalar: macOS → brew install tursodatabase/tap/turso | Linux/WSL → curl -sSfL https://get.tur.so/install.sh | bash
+turso auth signup                 # ou: turso auth login
+turso db create fashion           # cria o banco (escolha a região mais perto da do Render, se o CLI perguntar)
+turso db show fashion --url       # → libsql://fashion-<seu-usuario>.turso.io   (= DATABASE_URL)
+turso db tokens create fashion    # → token longo                              (= DATABASE_AUTH_TOKEN)
+```
+
+**Ou pelo painel web:** crie a conta em https://turso.tech → *Create Database* → abra o banco → copie a **URL**
+(`libsql://...turso.io`) → *Create Token* (leitura e escrita) e copie o token.
+
+As tabelas são criadas sozinhas na primeira subida do app (`CREATE TABLE IF NOT EXISTS`). Para popular com perfis de
+exemplo: `SEED_ON_START=1` no Render (só roda com banco vazio) ou, da sua máquina,
+`DATABASE_URL=libsql://... DATABASE_AUTH_TOKEN=... npm run seed`.
+
+Já tem dados num `fashion.db` antigo? O CLI importa o arquivo: `turso db create fashion --from-file ./fashion.db`
+(confira a opção em `turso db create --help`; com WAL, rode antes `sqlite3 fashion.db 'PRAGMA wal_checkpoint(TRUNCATE)'`).
+
+## Deploy no Render (plano free)
+
+1. Suba o projeto para um repositório Git e, no Render, crie **New → Blueprint** apontando para ele (usa `render.yaml`,
+   já com `plan: free` e sem disco), ou **New → Web Service**: Build `npm install`, Start `npm start`, Health check `/healthz`.
+2. Em *Environment*, cole `DATABASE_URL` (a URL `libsql://...`) e `DATABASE_AUTH_TOKEN` (o token) do Turso, e preencha
+   as demais variáveis marcadas `sync: false`. Sem `DATABASE_URL` o app cai num arquivo local e **perde tudo** a cada
+   reinício (o log avisa).
+3. Rode **uma instância só** (o limitador de tentativas de login é em memória — zera quando o serviço reinicia/dorme;
+   é só um freio contra força bruta, nenhum dado de negócio depende da memória).
 4. Opcional para demo: `SEED_ON_START=1` cria os perfis de exemplo se o banco estiver vazio.
+
+**Como o plano free se comporta:**
+
+- O serviço **dorme após 15 min sem acesso**; o primeiro acesso depois disso leva **~1 min** para acordar.
+- Nada depende de timer: fechamento do dia (campeã/prêmio), expiração do Top 25, códigos e sessões são calculados
+  **na hora da consulta**, então dormir/reiniciar não perde nem atrasa resultado.
+- Para evitar o "acordar lento", use um pinger gratuito (ex.: **cron-job.org** ou UptimeRobot) chamando
+  `https://SEU-SERVICO.onrender.com/healthz` **a cada 10 min**. O free dá **750 h/mês** de instância — cobre um serviço
+  ligado o mês todo (~730 h); com dois serviços acordados o tempo todo, a cota estoura.
+- Latência: cada consulta vai do Render até o Turso pela rede. Crie o banco no Turso na região mais próxima da região
+  do serviço no Render (ex.: Render *Virginia/Ohio* ↔ Turso *us-east*). As rotas mais usadas (par, voto, ranking)
+  agrupam as consultas em lotes/paralelo para fazer poucas idas ao banco.
 
 ## Domínio por estado (Render + Cloudflare)
 
@@ -129,6 +174,7 @@ Lembre de atualizar o link na bio do Instagram e a URL de retorno/webhook no Mer
 ```
 config/states.json     27 UFs, preços, horários, domínios antigos
 config/terms.json      termo + aviso de privacidade (versionados)
+src/db.js              conexão libSQL/Turso, schema e helpers (get/all/run/batch)
 src/server.js          app Express, resolução de UF, rotas
 src/game.js            duelos, Elo, ranking, Fashion of the Day, finais, reações
 src/profiles.js        regra de elegibilidade (consentimento) e retirada
@@ -145,7 +191,12 @@ test/                  testes (node:test)
 
 ## Limitações conhecidas
 
-- SQLite em disco único: uma instância. Para escalar horizontalmente, migrar para Postgres.
+- Banco no Turso: os dados sobrevivem a deploys e ao sono do Render free. Gravações que precisam ser atômicas (voto,
+  final, pagamento/impulso, troca de foto, retirada) vão num único `batch` transacional. Chaves estrangeiras não são
+  garantidas no Turso (PRAGMA por conexão); o código apaga dependências explicitamente.
+- Limitador de login em memória: uma instância (com várias, cada uma teria seu contador).
+- Elo: a nota usada no cálculo é lida milissegundos antes da gravação; votos simultâneos na mesma modelo podem usar a nota
+  de um instante antes (a soma é relativa, nenhum voto se perde).
 - Limite de votos grátis é por cookie de visitante (limpar cookies reinicia a cota); o teto de 250/2 min continua valendo.
 - Adaptadores reais (Mercado Pago, Resend/Twilio, provedor de CPF) foram escritos conforme a documentação pública, mas **não foram testados contra as contas reais** — valide em sandbox.
 - Os horários do texto da página (“20h”, “21h”) são fixos no HTML; se mudar `schedule`, ajuste os textos.
