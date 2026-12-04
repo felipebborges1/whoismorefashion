@@ -64,8 +64,8 @@ export function mercadoPagoPayment(env) {
 
 export function createPayment(config) {
   if (config.paymentProvider === 'mercadopago') return mercadoPagoPayment(config.env)
-  if (config.production && config.env.ALLOW_STUB_PAYMENTS !== '1') {
-    throw new Error('Pagamento stub não é permitido com NODE_ENV=production. Configure PAYMENT_PROVIDER=mercadopago.')
+  if (config.production && config.env.ALLOW_STUB_PAYMENTS !== '1' && !config.sitePassword) {
+    throw new Error('Pagamento stub não é permitido com NODE_ENV=production. Configure PAYMENT_PROVIDER=mercadopago (ou SITE_PASSWORD para pré-lançamento fechado).')
   }
   return stubPayment()
 }

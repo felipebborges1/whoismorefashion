@@ -39,6 +39,8 @@ export function loadConfig(env = process.env) {
     baseDomain: (env.BASE_DOMAIN || '').toLowerCase().replace(/^\.+/, ''),
     publicScheme: env.PUBLIC_SCHEME || (production ? 'https' : 'http'),
     adminPassword: env.ADMIN_PASSWORD || '',
+    // Pré-lançamento fechado: com SITE_PASSWORD o site inteiro pede senha (HTTP Basic) e os stubs são permitidos em produção.
+    sitePassword: env.SITE_PASSWORD || '',
     secret: env.APP_SECRET || (production ? '' : 'dev-secret-nao-use-em-producao'),
     gtmId: env.GTM_ID || '',
     contactEmail: env.CONTACT_EMAIL || 'contato@example.com',

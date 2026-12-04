@@ -25,14 +25,18 @@ services:
         value: https
       - key: TRUST_PROXY
         value: "2"
+      # Pré-lançamento fechado: com SITE_PASSWORD definido o site pede senha e os stubs abaixo são permitidos.
+      # Para abrir ao público: apague SITE_PASSWORD e troque para mercadopago / http / http com as chaves reais.
+      - key: SITE_PASSWORD
+        sync: false
       - key: PAYMENT_PROVIDER
-        value: mercadopago
+        value: stub
       - key: MP_ACCESS_TOKEN
         sync: false
       - key: MP_WEBHOOK_SECRET
         sync: false
       - key: MESSAGING_PROVIDER
-        value: http
+        value: console
       - key: RESEND_API_KEY
         sync: false
       - key: EMAIL_FROM
@@ -44,7 +48,7 @@ services:
       - key: TWILIO_FROM
         sync: false
       - key: IDENTITY_PROVIDER
-        value: http
+        value: stub
       - key: IDENTITY_URL
         sync: false
       - key: IDENTITY_TOKEN

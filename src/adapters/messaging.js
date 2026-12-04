@@ -45,5 +45,8 @@ export function httpMessaging(env) {
 
 export function createMessaging(config, log) {
   if (config.messagingProvider === 'http') return httpMessaging(config.env)
+  if (config.production && !config.sitePassword) {
+    throw new Error('Códigos no console não são permitidos em produção aberta. Configure MESSAGING_PROVIDER=http (ou SITE_PASSWORD para pré-lançamento fechado).')
+  }
   return consoleMessaging(log)
 }

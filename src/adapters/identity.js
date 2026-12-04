@@ -46,6 +46,10 @@ export function httpIdentity(env) {
 
 export function createIdentity(config) {
   if (config.identityProvider === 'http') return httpIdentity(config.env)
+  // O stub aceita um CPF de teste público: nunca em produção aberta (qualquer pessoa passaria na checagem de 18+).
+  if (config.production && !config.sitePassword) {
+    throw new Error('CPF stub não é permitido em produção aberta. Configure IDENTITY_PROVIDER=http (ou SITE_PASSWORD para pré-lançamento fechado).')
+  }
   return stubIdentity()
 }
 

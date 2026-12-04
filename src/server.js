@@ -1,7 +1,7 @@
 import express from 'express'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { createHmac } from 'node:crypto'
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto'
 import { loadConfig, ROOT } from './config.js'
 import { openDatabase } from './db.js'
 import { HttpError, input, normalizeInstagram, escapeHtml, safeEqual } from './util.js'
@@ -76,6 +76,7 @@ export async function createApp(options = {}) {
   app.get('/static/duel-soundtrack.wav', (req, res) => res.type('audio/wav').set('Cache-Control', 'public, max-age=604800').send(soundtrackWav()))
   app.get('/healthz', (req, res) => res.json({ ok: true }))
   app.get('/favicon.ico', (req, res) => res.status(204).end())
+  if (config.sitePassword) app.use(sitePasswordGate(config.sitePassword))
 
   app.use(stateResolver(config))
   app.use(sessionMiddleware(ctx))
@@ -282,4 +283,20 @@ if (isMain) {
     console.log(`Who is More Fashion rodando em http://localhost:${config.port}  (banco: ${where}, pagamento: ${app.locals.ctx.payment.name}, mensagens: ${app.locals.ctx.messaging.name}, CPF: ${app.locals.ctx.identity.name})`)
     if (!config.baseDomain) console.log(`Sem BASE_DOMAIN: use prefixo de UF, ex. http://localhost:${config.port}/mg/`)
   })
+}
+
+
+// Pré-lançamento fechado: HTTP Basic com qualquer usuário e a senha SITE_PASSWORD.
+function sitePasswordGate(password) {
+  const expected = createHash('sha256').update(password).digest()
+  return (req, res, next) => {
+    const header = req.get('authorization') || ''
+    const [scheme, encoded] = header.split(' ')
+    if (scheme === 'Basic' && encoded) {
+      const decoded = Buffer.from(encoded, 'base64').toString('utf8')
+      const given = createHash('sha256').update(decoded.slice(decoded.indexOf(':') + 1)).digest()
+      if (timingSafeEqual(given, expected)) return next()
+    }
+    res.set('WWW-Authenticate', 'Basic realm="Pre-lancamento", charset="UTF-8"').status(401).send('Acesso restrito (pré-lançamento).')
+  }
 }
