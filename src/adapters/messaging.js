@@ -18,7 +18,8 @@ export function consoleMessaging(log = console.log) {
 }
 
 export function httpMessaging(env) {
-  for (const key of ['RESEND_API_KEY', 'EMAIL_FROM', 'TWILIO_ACCOUNT_SID', 'TWILIO_AUTH_TOKEN', 'TWILIO_FROM']) {
+  const required = ['RESEND_API_KEY', 'EMAIL_FROM', ...(env.SMS_ENABLED === '1' ? ['TWILIO_ACCOUNT_SID', 'TWILIO_AUTH_TOKEN', 'TWILIO_FROM'] : [])]
+  for (const key of required) {
     if (!env[key]) throw new Error('MESSAGING_PROVIDER=http exige ' + key)
   }
   return {
@@ -32,6 +33,7 @@ export function httpMessaging(env) {
       if (!response.ok) throw new Error('Falha ao enviar e-mail')
     },
     async sendSms({ to, text }) {
+      if (env.SMS_ENABLED !== '1') throw new Error('SMS desligado (SMS_ENABLED=0)')
       const auth = Buffer.from(env.TWILIO_ACCOUNT_SID + ':' + env.TWILIO_AUTH_TOKEN).toString('base64')
       const response = await fetch(`https://api.twilio.com/2010-04-01/Accounts/${env.TWILIO_ACCOUNT_SID}/Messages.json`, {
         method: 'POST',

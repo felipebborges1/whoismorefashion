@@ -28,20 +28,22 @@ services:
       - key: TRUST_PROXY
         value: "2"
       # Pré-lançamento fechado: com SITE_PASSWORD definido o site pede senha e os stubs abaixo são permitidos.
-      # Para abrir ao público: apague SITE_PASSWORD e troque para mercadopago / http / http com as chaves reais.
+      # Para abrir ao público: apague SITE_PASSWORD e, no painel, PAYMENT_PROVIDER=mercadopago, MESSAGING_PROVIDER=http, IDENTITY_PROVIDER=http.
       - key: SITE_PASSWORD
         sync: false
-      - key: PAYMENT_PROVIDER
-        value: stub
+      - key: PAYMENT_PROVIDER         # definido no painel (Environment)
+        sync: false
       - key: MP_ACCESS_TOKEN
         sync: false
       - key: MP_WEBHOOK_SECRET
         sync: false
-      - key: MESSAGING_PROVIDER
-        value: console
+      - key: MESSAGING_PROVIDER         # definido no painel (Environment)
+        sync: false
       - key: RESEND_API_KEY
         sync: false
       - key: EMAIL_FROM
+        sync: false
+      - key: SMS_ENABLED          # 1 = etapa do celular (Twilio). Vazio/0 = só e-mail
         sync: false
       - key: TWILIO_ACCOUNT_SID
         sync: false
@@ -49,8 +51,8 @@ services:
         sync: false
       - key: TWILIO_FROM
         sync: false
-      - key: IDENTITY_PROVIDER
-        value: stub
+      - key: IDENTITY_PROVIDER         # definido no painel (Environment)
+        sync: false
       - key: IDENTITY_URL
         sync: false
       - key: IDENTITY_TOKEN

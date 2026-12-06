@@ -340,3 +340,15 @@ test('reinício: o fechamento do dia é calculado sob demanda (sem timer), inclu
     assert.deepEqual(again.daily.champions, ranking.daily.champions, 'idempotente')
   } finally { await fresh.close() }
 })
+
+test('SMS desligado: e-mail confirmado vai direto para o CPF', async () => {
+  const off = await startApp({ env: { SMS_ENABLED: '0' } })
+  try {
+    const browser = off.client()
+    let r = await browser.post('/mg/api/verificacao', { json: { action: 'inicio', instagram: 'semsms', email: 'semsms@example.com', privacidade: true } })
+    assert.equal(r.data.step, 'email-codigo')
+    r = await browser.post('/mg/api/verificacao', { json: { action: 'email-codigo', code: lastCode(off.messaging, 'email') } })
+    assert.equal(r.data.step, 'cpf')
+    assert.equal(off.messaging.outbox.filter(m => m.channel === 'sms').length, 0)
+  } finally { await off.close() }
+})

@@ -298,6 +298,7 @@ if (isMain) {
 function sitePasswordGate(password) {
   const expected = createHash('sha256').update(password).digest()
   return (req, res, next) => {
+    if (req.path.startsWith('/api/webhooks/')) return next() // Mercado Pago não manda senha; a assinatura é conferida na rota
     const header = req.get('authorization') || ''
     const [scheme, encoded] = header.split(' ')
     if (scheme === 'Basic' && encoded) {

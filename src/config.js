@@ -50,6 +50,8 @@ export function loadConfig(env = process.env) {
     freeWindowMs: Number(env.FREE_WINDOW_MINUTES || 30) * 60_000,
     paymentProvider: env.PAYMENT_PROVIDER || 'stub',
     messagingProvider: env.MESSAGING_PROVIDER || 'console',
+    // SMS_ENABLED=1 liga a etapa do celular na Angel's Area (Twilio). Desligado: e-mail → CPF direto.
+    smsEnabled: env.SMS_ENABLED === '1',
     identityProvider: env.IDENTITY_PROVIDER || 'stub',
     seedOnStart: env.SEED_ON_START === '1',
     env,

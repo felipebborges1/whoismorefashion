@@ -12,7 +12,7 @@ export const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAA
 
 export async function startApp({ env = {}, seedStates = ['mg', 'sp'], at = '2026-12-01T15:00:00Z' } = {}) {
   const clock = { t: Date.parse(at) }
-  const config = loadConfig({ NODE_ENV: 'test', ADMIN_PASSWORD: 'senha-admin-de-teste', FREE_SWIPES: '5', ...env })
+  const config = loadConfig({ NODE_ENV: 'test', ADMIN_PASSWORD: 'senha-admin-de-teste', FREE_SWIPES: '5', SMS_ENABLED: '1', ...env })
   const messaging = consoleMessaging(() => {})
   // Banco em arquivo temporário (file:). TEST_DATABASE_URL permite rodar a suíte contra um sqld/Turso local.
   const dir = process.env.TEST_DATABASE_URL ? null : mkdtempSync(path.join(tmpdir(), 'fashion-test-'))

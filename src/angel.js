@@ -26,6 +26,7 @@ export function stepOf(ctx, profile) {
   if (['approved', 'review'].includes(profile.status) && profile.terms_version !== current) return 'reaceite'
   if (profile.status === 'approved') return 'pronto'
   if (profile.status === 'review') return 'em-revisao'
+  if (!ctx.config.smsEnabled && ['telefone', 'telefone-codigo'].includes(profile.step)) return 'cpf'
   return profile.step
 }
 
@@ -149,7 +150,7 @@ export async function verificationAction(ctx, req, res, body) {
     case 'email-codigo':
       requireStep(ctx, profile, 'email-codigo')
       await checkCode(ctx, profile, 'email', body.code)
-      await set(ctx, profile, { email_verified: 1, step: 'telefone' })
+      await set(ctx, profile, { email_verified: 1, step: ctx.config.smsEnabled ? 'telefone' : 'cpf' })
       return view(ctx, req, profile)
     case 'reenviar': {
       const step = stepOf(ctx, profile)
