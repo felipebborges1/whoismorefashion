@@ -25,6 +25,14 @@ export function stateResolver(config) {
     if (legacy && config.baseDomain && config.bySlug.has(legacy)) {
       return res.redirect(301, `${config.publicScheme}://${legacy}.${config.baseDomain}${req.originalUrl}`)
     }
+    if (config.publicHost && !config.baseDomain) {
+      if (legacy && config.bySlug.has(legacy)) {
+        return res.redirect(301, `${config.publicScheme}://${config.publicHost}/${legacy}${req.originalUrl === '/' ? '/' : req.originalUrl}`)
+      }
+      if (host === 'www.' + config.publicHost) {
+        return res.redirect(301, `${config.publicScheme}://${config.publicHost}${req.originalUrl}`)
+      }
+    }
     let slug = legacy || config.domainMap.get(host) || null
     if (!slug && config.baseDomain && host.endsWith('.' + config.baseDomain)) {
       const sub = host.slice(0, -(config.baseDomain.length + 1))
@@ -76,9 +84,9 @@ export async function createApp(options = {}) {
   app.get('/static/duel-soundtrack.wav', (req, res) => res.type('audio/wav').set('Cache-Control', 'public, max-age=604800').send(soundtrackWav()))
   app.get('/healthz', (req, res) => res.json({ ok: true }))
   app.get('/favicon.ico', (req, res) => res.status(204).end())
-  if (config.sitePassword) app.use(sitePasswordGate(config.sitePassword))
 
   app.use(stateResolver(config))
+  if (config.sitePassword) app.use(sitePasswordGate(config.sitePassword))
   app.use(sessionMiddleware(ctx))
 
   // Proteção CSRF simples: POST de outra origem é recusado (webhooks ficam de fora).

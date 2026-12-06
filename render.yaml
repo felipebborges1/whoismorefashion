@@ -19,7 +19,9 @@ services:
         generateValue: true
       - key: ADMIN_PASSWORD
         sync: false
-      - key: BASE_DOMAIN
+      - key: PUBLIC_HOST          # modo caminho: whoismorefashion.com.br/rj, /sp... (BASE_DOMAIN vazio)
+        sync: false
+      - key: BASE_DOMAIN          # deixe vazio no modo caminho; use só com DNS curinga (*.dominio)
         sync: false
       - key: PUBLIC_SCHEME
         value: https

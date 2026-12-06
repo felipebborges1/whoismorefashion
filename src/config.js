@@ -37,6 +37,8 @@ export function loadConfig(env = process.env) {
     databaseUrl: env.DATABASE_URL || 'file:' + (env.DB_PATH ? path.resolve(env.DB_PATH) : path.join(ROOT, 'data', 'fashion.db')),
     databaseAuthToken: env.DATABASE_AUTH_TOKEN || '',
     baseDomain: (env.BASE_DOMAIN || '').toLowerCase().replace(/^\.+/, ''),
+    // Modo caminho (sem BASE_DOMAIN): host canônico. www.<PUBLIC_HOST> e domínios antigos recebem 301 para https://<PUBLIC_HOST>/<uf>/...
+    publicHost: (env.PUBLIC_HOST || '').toLowerCase().replace(/^www\./, ''),
     publicScheme: env.PUBLIC_SCHEME || (production ? 'https' : 'http'),
     adminPassword: env.ADMIN_PASSWORD || '',
     // Pré-lançamento fechado: com SITE_PASSWORD o site inteiro pede senha (HTTP Basic) e os stubs são permitidos em produção.
