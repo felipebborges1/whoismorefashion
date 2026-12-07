@@ -56,8 +56,23 @@ Nenhum texto “BH”/domínio antigo está fixo no código: tudo vem dessa conf
 | Votos grátis | `FREE_SWIPES` por `FREE_WINDOW_MINUTES` (padrão 40/30 min) → modal com contagem regressiva. Teto anti-robô: 250 votos/2 min. |
 | Ranking | Top 7 grátis · **Top 25** R$ 67,80 por 30 dias · **Completo** R$ 100,00 vitalício + swipes ilimitados. |
 | Impulso | R$ 9,90 = 50 aparições extras em duelos (só exposição; quem vence continua sendo decidido pelos votos). |
-| Fashion of the Day | Rodada das 21h30 da véspera às 20h. Às 20h o Top 10 de vitórias vai à final (20h–21h). Das 21h às 21h30, final do Top 20 valendo o prêmio da UF (R$ 500). Sempre no fuso da UF. Reações com emoji. |
-| Campeãs | Fechadas automaticamente após 21h30 (`daily_results`); o admin vê quem ganhou o prêmio e marca como pago. |
+| Fashion of the Day | Rodada das 21h30 da véspera às 20h. Às 20h o Top 10 de vitórias vai à final (20h–21h). Só nos **dias de prêmio** configurados (`PRIZE_DAYS`/`prizeDays`), das 21h às 21h30, final do Top 20 valendo o prêmio da UF (R$ 500). Sempre no fuso da UF. Reações com emoji. |
+| Campeãs | Fechadas automaticamente após 21h (21h30 em dia de prêmio) (`daily_results`); o admin vê quem ganhou o prêmio e marca como pago. |
+
+### Dias de prêmio (final do Top 20 com R$ 500)
+
+O Fashion of the Day (Top 10 às 20h, votação 20h–21h, sem dinheiro) acontece **todo dia**. A final do Top 20
+(21h–21h30, valendo `prizeCents`) acontece **só nos dias configurados**:
+
+- `config/states.json` → `"prizeDays": ["2026-12-25"]` (data local de cada UF, `AAAA-MM-DD`). Uma UF pode ter
+  `"prizeDays"` próprio, que vale só para ela.
+- Variável `PRIZE_DAYS` (ex.: `PRIZE_DAYS=2026-12-25,2027-01-31`) **substitui** a lista do `states.json` em todas as UFs,
+  sem precisar de deploy de código. `PRIZE_DAYS=none` desliga todas as finais com prêmio. Vazia = vale o `states.json`.
+
+Nos outros dias: às 21h–21h30 não abre final do Top 20, votos de Top 20 são recusados (409), o dia fecha às 21h com a
+campeã do Top 10 e nenhum prêmio é registrado. O card do prêmio mostra “Grande final · 25/12” com contagem regressiva
+(em dias) até a próxima final; no próprio dia mostra “Hoje · 25/12”; sem final agendada, o card some.
+O painel `/admin` → “Prêmios do Top 20” lista só os dias de prêmio.
 
 ## Consentimento primeiro (mudança obrigatória)
 
@@ -112,6 +127,7 @@ Veja `.env.example` (todas comentadas). As essenciais em produção:
 `NODE_ENV=production`, `APP_SECRET`, `ADMIN_PASSWORD`, `DATABASE_URL` + `DATABASE_AUTH_TOKEN` (Turso), `BASE_DOMAIN`,
 `PUBLIC_SCHEME=https`, `PAYMENT_PROVIDER=mercadopago` + `MP_ACCESS_TOKEN` + `MP_WEBHOOK_SECRET`,
 `MESSAGING_PROVIDER=http` + chaves, `IDENTITY_PROVIDER=manual` (ou `http` + chaves), `CONTACT_EMAIL`, `GTM_ID`.
+Opcional: `PRIZE_DAYS` (dias da final do Top 20 com prêmio; sem ela vale o `prizeDays` do `states.json`).
 
 ## Banco no Turso (grátis)
 

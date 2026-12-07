@@ -31,6 +31,7 @@ label.confirm{display:flex;gap:.4rem;align-items:center;font-weight:700;font-siz
 .idcheck{display:grid;gap:.15rem;min-width:15rem}.idcheck code{font-size:1rem;font-weight:700;letter-spacing:.03em}
 .warn{color:#942e31;font-weight:800}
 .states span{background:#fff;border-radius:8px;padding:.2rem .45rem;font-size:.8rem}
+.boost-amount{width:5.5em;padding:.35em .5em;border-radius:8px;border:1px solid #c9a8d4;font:inherit}
 </style>
 <main>
 <form id="login" hidden>
@@ -75,6 +76,15 @@ function button(label, kind, id, action, style = '', extra = () => ({})) {
   node.addEventListener('click', () => act(kind, id, action, node, extra()))
   return node
 }
+// Impulso grátis: quantidade de duelos extras + botão; ao lado, Despublicar.
+function boostActions(row) {
+  const amount = el('input', { type: 'number', min: '1', max: '1000', value: String(defaultBoost), className: 'boost-amount', title: 'Duelos extras' })
+  return el('div', { className: 'actions' },
+    amount,
+    button('Dar impulso grátis', 'profile', row.id, 'boost', 'ghost', () => ({ duels: Number(amount.value) })),
+    button('Despublicar', 'profile', row.id, 'unpublish', 'danger'))
+}
+let defaultBoost = 50
 const birth = value => value ? value.split('-').reverse().join('/') : ''
 // Conferência manual de CPF (IDENTITY_PROVIDER=manual): dados completos para checar por fora antes de aprovar.
 function identityCell(row, manual) {
@@ -108,6 +118,7 @@ async function load() {
   if (response.status === 401) { byId('panel').hidden = true; byId('login').hidden = false; return }
   const data = await response.json()
   byId('terms').textContent = data.termsVersion
+  if (data.boostDuels) defaultBoost = data.boostDuels
   const select = byId('state')
   if (select.options.length === 1) for (const state of data.states) select.append(el('option', { value: state.slug, textContent: state.uf + ' · ' + state.displayName }))
   byId('published').replaceChildren(...data.states.filter(state => state.published).map(state => el('span', { textContent: state.uf + ': ' + state.published + ' no ar' })))
@@ -149,7 +160,7 @@ async function load() {
     img(row.photo), row.state.toUpperCase(), el('div', {}, '@' + row.instagram + (row.is_seed ? ' (exemplo)' : '') + (row.currentTerms ? '' : ' · termo antigo'),
       row.cpf_checked_at ? el('br') : null, row.cpf_checked_at ? el('small', { textContent: 'CPF conferido em ' + date(row.cpf_checked_at) }) : null),
     String(row.rating), row.wins + '/' + row.losses, String(row.boost_remaining),
-    button('Despublicar', 'profile', row.id, 'unpublish', 'danger')
+    boostActions(row)
   ]))
   table('purchases', ['Quando', 'UF', 'Conta', 'Plano', 'Valor', 'Status', 'Provedor'], data.purchases.map(row => [
     date(row.created_at), row.state.toUpperCase(), row.username, row.tier, money(row.amount_cents), row.status, row.provider

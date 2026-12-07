@@ -724,7 +724,8 @@ function updatePrize(prize, now, final) {
   prizeClock = prize && {
     deadline: performance.now() + (prize.open ? prize.closesAt : prize.opensAt) - now,
     phase: prize.open ? 'A final termina em' : 'A final começa em',
-    date: (prizeDayInBh.format(prize.opensAt) === prizeDayInBh.format(now) ? 'Hoje · ' : '') +
+    // prize só vem quando há final com prêmio agendada (dias configurados); null esconde o card
+    date: (prizeDayInBh.format(prize.opensAt) === prizeDayInBh.format(now) ? 'Hoje · ' : 'Grande final · ') +
       prize.day.slice(8) + '/' + prize.day.slice(5, 7),
     canVote: prize.open && final?.prize && final.finalists.length >= 2
   }
@@ -735,13 +736,19 @@ function updatePrize(prize, now, final) {
   }
 }
 
+/** HH:MM:SS; com 1 dia ou mais, "18d 03:12:45". */
+function clockText(seconds) {
+  const days = Math.floor(seconds / 86400)
+  const time = [Math.floor(seconds / 3600) % 24, Math.floor(seconds / 60) % 60, seconds % 60].map(part => String(part).padStart(2, '0')).join(':')
+  return days ? days + 'd ' + time : time
+}
+
 function tickPrize() {
   const seconds = prizeClock ? Math.max(0, Math.ceil((prizeClock.deadline - performance.now()) / 1000)) : 0
   for (const card of prizeCards) {
     card.hidden = !prizeClock || (!seconds && prizeClock.phase === 'A final termina em')
     if (card.hidden) continue
-    card.querySelector('[data-prize-countdown]').textContent = [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60]
-      .map(part => String(part).padStart(2, '0')).join(':')
+    card.querySelector('[data-prize-countdown]').textContent = clockText(seconds)
     card.querySelector('[data-prize-date]').textContent = prizeClock.date
     card.querySelector('[data-prize-phase]').textContent = prizeClock.phase
     card.querySelector('[data-prize-enter]').hidden = !seconds || !prizeClock.canVote
@@ -834,9 +841,7 @@ function tickDaily() {
   void refreshReactions()
   if (!dailyDeadline) return
   const seconds = Math.max(0, Math.ceil((dailyDeadline - performance.now()) / 1000))
-  const countdown = seconds > 0
-    ? [Math.floor(seconds / 3600), Math.floor(seconds / 60) % 60, seconds % 60].map(value => String(value).padStart(2, '0')).join(':')
-    : 'Encerrando…'
+  const countdown = seconds > 0 ? clockText(seconds) : 'Encerrando…'
   byId('daily-countdown').textContent = countdown
   byId('duel-countdown').textContent = countdown
 }

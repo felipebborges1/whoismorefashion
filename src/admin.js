@@ -64,6 +64,7 @@ export async function overview(ctx, stateFilter) {
     termsVersion: ctx.config.terms.version,
     identityProvider: ctx.identity.name,
     manualCpf: Boolean(ctx.identity.manual),
+    boostDuels: ctx.config.plans.boostDuels,
     states: ctx.config.states.map(state => ({ slug: state.slug, uf: state.uf, displayName: state.displayName, published: publishedBy.get(state.slug) || 0 })),
     review: review.map(identityCheck).map(row => ({ ...row, email: mask(row.email), phone: mask(row.phone), photo: media(row.pending_photo_id) })),
     photoUpdates: photoUpdates.map(row => ({ ...row, photo: media(row.photo_id), pending: media(row.pending_photo_id) })),
@@ -101,6 +102,13 @@ export async function adminAction(ctx, body) {
     } else if (action === 'reject') {
       // apaga fotos, CPF cifrado, nome e data de nascimento (withdrawStatements); fica só o HMAC do CPF
       await withdrawProfile(ctx, profile.id, 'rejected')
+    } else if (action === 'boost') {
+      // Impulso grátis (ex.: fundadoras): soma duelos extras sem compra. Só para perfis publicados.
+      const duels = Math.trunc(Number(body.duels ?? ctx.config.plans.boostDuels))
+      if (!Number.isFinite(duels) || duels < 1 || duels > 1000) throw new HttpError(400, 'Informe de 1 a 1000 duelos.')
+      if (profile.status !== 'approved') throw new HttpError(409, 'Só perfis publicados podem receber impulso.')
+      await db.run("UPDATE profiles SET boost_remaining = boost_remaining + ? WHERE id = ? AND status = 'approved'", [duels, profile.id])
+      ctx.log?.(`[admin] impulso grátis de ${duels} duelos para @${profile.instagram} (${profile.state})`)
     } else if (action === 'unpublish') {
       await withdrawProfile(ctx, profile.id, 'withdrawn')
     } else if (action === 'approve-photo') {

@@ -4,7 +4,8 @@ import { startApp, PNG, lastCode } from './helpers.js'
 import { zonedToUtc } from '../src/time.js'
 
 let env
-before(async () => { env = await startApp() })
+// 2026-12-01 é dia de prêmio nesta suíte (a final do Top 20 só existe nos dias configurados)
+before(async () => { env = await startApp({ env: { PRIZE_DAYS: '2026-12-01,2026-12-25' } }) })
 after(() => env?.close())
 const tick = (ms = 1000) => { env.clock.t += ms }
 
@@ -143,6 +144,14 @@ test('consentimento: indicação não publica; só entra após 18+, termo, foto 
   assert.equal((await angel.get('/mg/api/verificacao')).data.step, 'pronto')
   assert.equal((await angel.get('/mg/api/modelo')).data.instagram, 'nova.fashion')
 
+  // impulso grátis pelo admin (fundadoras): soma duelos; valida quantidade; exige login
+  assert.equal((await env.client().post('/api/admin/action', { json: { kind: 'profile', id: profile.id, action: 'boost', duels: 50 } })).status, 401)
+  assert.equal((await admin.post('/api/admin/action', { json: { kind: 'profile', id: profile.id, action: 'boost', duels: 0 } })).status, 400)
+  assert.equal((await admin.post('/api/admin/action', { json: { kind: 'profile', id: profile.id, action: 'boost', duels: 50 } })).status, 200)
+  assert.equal((await admin.post('/api/admin/action', { json: { kind: 'profile', id: profile.id, action: 'boost', duels: 25 } })).status, 200)
+  assert.equal((await env.ctx.db.get('SELECT boost_remaining FROM profiles WHERE id = ?', [profile.id])).boost_remaining, 75)
+  assert.equal((await admin.get('/api/admin/overview?state=mg')).data.boostDuels, 50)
+
   r = await angel.post('/mg/api/verificacao', { json: { action: 'retirar', confirmar: true } })
   assert.equal(r.data.step, 'retirado')
   assert.ok(!(await isEligible(env.ctx, profile.id, 'mg')), 'retirada tira do jogo na hora')
@@ -277,6 +286,80 @@ test('Fashion of the Day: Top 10 às 20h, final até 21h, Top 20 com prêmio at�
   assert.ok(champion?.instagram, 'campeã do dia registrada')
   assert.equal((await browser.post('/mg/api/final/pair')).status, 409, 'final fechada')
   env.clock.t = saved
+})
+
+test('dia sem prêmio: Top 10 normal e campeã registrada, sem final do Top 20 nem prêmio; prize aponta o próximo dia configurado', async () => {
+  const day = '2026-12-07'
+  const tz = 'America/Sao_Paulo'
+  const app = await startApp({ env: { PRIZE_DAYS: '2026-12-25' }, seedStates: ['mg'], at: '2026-12-07T15:00:00Z' })
+  try {
+    const browser = app.client()
+    let clock = (await browser.get('/mg/api/daily-clock')).data
+    assert.equal(clock.prize.day, '2026-12-25')
+    assert.equal(clock.prize.today, false)
+    assert.equal(clock.prize.open, false)
+    assert.equal(clock.prize.opensAt, zonedToUtc('2026-12-25', '21:00', tz))
+
+    app.clock.t = zonedToUtc(day, '20:10', tz)
+    clock = (await browser.get('/mg/api/daily-clock')).data
+    assert.equal(clock.final.open, true)
+    assert.equal(clock.final.prize, false)
+    let pair = (await browser.post('/mg/api/final/pair')).data
+    const winner = pair.a.id
+    pair = (await browser.post('/mg/api/final/vote?' + new URLSearchParams({ token: pair.token, winner }))).data
+    assert.ok(pair.token)
+    // token do Top 20 forjado num dia sem prêmio: recusado com 409 explicando
+    await app.ctx.db.run("INSERT INTO final_tokens (token, state, day, phase, visitor, a, b, streak, created_at) SELECT 'forjado', state, day, 'top20', visitor, a, b, 0, created_at FROM final_tokens WHERE token = ?", [pair.token])
+    const forged = await browser.post('/mg/api/final/vote?' + new URLSearchParams({ token: 'forjado', winner: pair.a.id }))
+    assert.equal(forged.status, 409)
+    assert.match(forged.data.error, /não tem final do Top 20/)
+
+    app.clock.t = zonedToUtc(day, '21:05', tz)
+    clock = (await browser.get('/mg/api/daily-clock')).data
+    assert.equal(clock.final.open, false, 'sem final do Top 20 aberta')
+    assert.equal(clock.final.prize, false)
+    assert.equal(clock.final.opensAt, zonedToUtc('2026-12-08', '20:00', tz), 'próximo evento é o Top 10 de amanhã')
+    assert.equal(clock.prize.open, false)
+    const closed = await browser.post('/mg/api/final/pair')
+    assert.equal(closed.status, 409)
+    assert.match(closed.data.error, /próxima é em 25\/12/)
+    const ranking = (await browser.get('/mg/api/ranking')).data
+    assert.ok(ranking.daily.champions.find(entry => entry.day === day)?.instagram, 'campeã do Top 10 registrada')
+    const row = await app.ctx.db.get('SELECT * FROM daily_results WHERE state = ? AND day = ?', ['mg', day])
+    assert.ok(row.champion_id)
+    assert.equal(row.prize_winner_id, null)
+    assert.equal(row.prize_cents, null)
+  } finally { await app.close() }
+})
+
+test('sem dias de prêmio configurados: prize é null; no dia de prêmio a final do Top 20 funciona e paga', async () => {
+  const tz = 'America/Sao_Paulo'
+  const none = await startApp({ env: { PRIZE_DAYS: 'none' }, seedStates: ['mg'], at: '2026-12-25T15:00:00Z' })
+  try {
+    assert.equal((await none.client().get('/mg/api/daily-clock')).data.prize, null)
+    none.clock.t = zonedToUtc('2026-12-25', '21:05', tz)
+    assert.equal((await none.client().post('/mg/api/final/pair')).status, 409)
+  } finally { await none.close() }
+
+  const day = '2026-12-25'
+  const app = await startApp({ env: { PRIZE_DAYS: day }, seedStates: ['mg'], at: '2026-12-25T15:00:00Z' })
+  try {
+    const browser = app.client()
+    assert.equal((await browser.get('/mg/api/daily-clock')).data.prize.today, true)
+    app.clock.t = zonedToUtc(day, '21:05', tz)
+    const clock = (await browser.get('/mg/api/daily-clock')).data
+    assert.equal(clock.final.prize, true)
+    assert.equal(clock.final.open, true)
+    assert.equal(clock.prize.open, true)
+    const pair = (await browser.post('/mg/api/final/pair')).data
+    const next = await browser.post('/mg/api/final/vote?' + new URLSearchParams({ token: pair.token, winner: pair.a.id }))
+    assert.equal(next.status, 200)
+    app.clock.t = zonedToUtc(day, '21:31', tz)
+    assert.equal((await browser.get('/mg/api/daily-clock')).data.prize, null, 'depois da última final não há próxima')
+    const row = await app.ctx.db.get('SELECT * FROM daily_results WHERE state = ? AND day = ?', ['mg', day])
+    assert.equal(row.prize_winner_id, pair.a.id)
+    assert.equal(row.prize_cents, 50000)
+  } finally { await app.close() }
 })
 
 test('páginas: rotas principais renderizam com a UF e sem nome fixo de cidade', async () => {

@@ -167,18 +167,30 @@ export function finalists(ctx, state, day, size) {
   { state: state.slug, start: times.start, end: times.finalStart, terms: ctx.config.terms.version, size })
 }
 
+/** O dia (data local da UF) tem final do Top 20 valendo prêmio? Só nos dias configurados (PRIZE_DAYS / states.json). */
+export function isPrizeDay(state, day) {
+  return (state.prizeDays || []).includes(day)
+}
+
+/** Fim do dia de jogo: 21h30 em dia de prêmio, 21h (fim do Top 10) nos demais. */
+function dayEnd(ctx, state, day, times = dayTimes(ctx, state, day)) {
+  return isPrizeDay(state, day) ? times.prizeEnd : times.finalEnd
+}
+
+const shortDay = day => day.slice(8) + '/' + day.slice(5, 7)
+
 export function currentFinal(ctx, state, now = ctx.now()) {
   const day = localDay(now, state.timezone)
   const times = dayTimes(ctx, state, day)
   if (now >= times.finalStart && now < times.finalEnd) return { day, phase: 'top10', closesAt: times.finalEnd, size: ctx.config.schedule.finalists }
-  if (now >= times.prizeStart && now < times.prizeEnd) return { day, phase: 'top20', closesAt: times.prizeEnd, size: ctx.config.schedule.prizeFinalists }
+  if (isPrizeDay(state, day) && now >= times.prizeStart && now < times.prizeEnd) return { day, phase: 'top20', closesAt: times.prizeEnd, size: ctx.config.schedule.prizeFinalists }
   return null
 }
 
-/** Dia do prêmio vigente (ou o próximo) — puro, sem banco. */
-function prizeDayOf(ctx, state, now) {
-  const day = localDay(now, state.timezone)
-  return now < dayTimes(ctx, state, day).prizeEnd ? day : addDays(day, 1)
+/** Próximo dia de prêmio (hoje, se a final de hoje ainda não acabou) ou null se não houver — puro, sem banco. */
+export function prizeDayOf(ctx, state, now) {
+  const today = localDay(now, state.timezone)
+  return (state.prizeDays || []).find(day => day > today || (day === today && now < dayTimes(ctx, state, day).prizeEnd)) || null
 }
 
 export async function daily(ctx, state) {
@@ -195,11 +207,12 @@ export async function daily(ctx, state) {
   if (now < times.finalStart) {
     closesAt = times.finalStart
     final = { open: false, prize: false, opensAt: times.finalStart, closesAt: times.finalEnd, finalists: [] }
-  } else if (now >= times.prizeEnd) {
+  } else if (now >= dayEnd(ctx, state, day, times)) {
     const next = dayTimes(ctx, state, addDays(day, 1))
     closesAt = next.finalStart
     final = { open: false, prize: false, opensAt: next.finalStart, closesAt: next.finalEnd, finalists: [] }
   } else {
+    // aqui: Top 10 (20h–21h) ou, só em dia de prêmio, intervalo/final do Top 20 (21h–21h30)
     const prize = live?.phase === 'top20' || now >= times.finalEnd
     closesAt = prize ? times.prizeEnd : times.finalEnd
     final = {
@@ -208,10 +221,13 @@ export async function daily(ctx, state) {
     }
   }
   const prizeDay = prizeDayOf(ctx, state, now)
-  const prizeTimes = dayTimes(ctx, state, prizeDay)
-  const prize = {
-    day: prizeDay, open: now >= prizeTimes.prizeStart && now < prizeTimes.prizeEnd,
-    opensAt: prizeTimes.prizeStart, closesAt: prizeTimes.prizeEnd, amountCents: state.prizeCents
+  let prize = null
+  if (prizeDay) {
+    const prizeTimes = dayTimes(ctx, state, prizeDay)
+    prize = {
+      day: prizeDay, today: prizeDay === day, open: now >= prizeTimes.prizeStart && now < prizeTimes.prizeEnd,
+      opensAt: prizeTimes.prizeStart, closesAt: prizeTimes.prizeEnd, amountCents: state.prizeCents
+    }
   }
   return { now, closesAt, final, prize, champions: await championsPromise }
 }
@@ -221,7 +237,7 @@ async function tally(ctx, state, day, phase) {
     GROUP BY winner ORDER BY n DESC, MIN(created_at) ASC LIMIT 1`, [state.slug, day, phase])
 }
 
-/** Fecha os dias cujo prêmio já terminou (campeã do Top 10 e vencedora do Top 20). Idempotente. */
+/** Fecha os dias encerrados: campeã do Top 10 sempre; vencedora/valor do Top 20 só em dia de prêmio. Idempotente. */
 export async function settle(ctx, state) {
   const now = ctx.now()
   const today = localDay(now, state.timezone)
@@ -229,11 +245,11 @@ export async function settle(ctx, state) {
   const pending = []
   for (let back = 14; back >= 0; back--) {
     const day = addDays(today, -back)
-    if (!known.has(day) && now >= dayTimes(ctx, state, day).prizeEnd) pending.push(day)
+    if (!known.has(day) && now >= dayEnd(ctx, state, day)) pending.push(day)
   }
   if (!pending.length) return // caso comum: uma única consulta
   const results = await Promise.all(pending.map(async day => {
-    const [top, prize] = await Promise.all([tally(ctx, state, day, 'top10'), tally(ctx, state, day, 'top20')])
+    const [top, prize] = await Promise.all([tally(ctx, state, day, 'top10'), isPrizeDay(state, day) ? tally(ctx, state, day, 'top20') : null])
     const fallback = top ? null : (await finalists(ctx, state, day, 1))[0]
     return q(`INSERT OR IGNORE INTO daily_results (state, day, champion_id, champion_wins, prize_winner_id, prize_wins, prize_cents, settled_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, [state.slug, day, top?.winner || fallback?.id || null, top?.n || fallback?.dayWins || null,
@@ -253,7 +269,7 @@ export async function champions(ctx, state) {
 
 export async function finalPair(ctx, state, visitor, previous) {
   const live = currentFinal(ctx, state)
-  if (!live) throw new HttpError(409, 'A final não está aberta agora.')
+  if (!live) throw new HttpError(409, noPrizeFinalMessage(ctx, state) || 'A final não está aberta agora.')
   const list = await finalists(ctx, state, live.day, live.size)
   if (list.length < 2) throw new HttpError(409, 'Ainda não há finalistas suficientes.')
   let kept = previous?.winner && list.find(profile => profile.id === previous.winner)
@@ -268,9 +284,20 @@ export async function finalPair(ctx, state, visitor, previous) {
   return { token, a: publicProfile(first), b: publicProfile(second), streak }
 }
 
+/** Mensagem para quem tenta a final do Top 20 (21h–21h30) num dia sem prêmio; null fora desse caso. */
+function noPrizeFinalMessage(ctx, state, force = false) {
+  const now = ctx.now()
+  const day = localDay(now, state.timezone)
+  const times = dayTimes(ctx, state, day)
+  if (!force && (isPrizeDay(state, day) || now < times.finalEnd || now >= times.prizeEnd)) return null
+  const next = prizeDayOf(ctx, state, now)
+  return 'Hoje não tem final do Top 20 valendo prêmio.' + (next ? ` A próxima é em ${shortDay(next)}, das 21h às 21h30.` : '')
+}
+
 export async function finalVote(ctx, state, visitor, token, winner) {
   const { db } = ctx
   const row = await db.get('SELECT * FROM final_tokens WHERE token = ? AND visitor = ? AND state = ?', [String(token || ''), visitor, state.slug])
+  if (row?.phase === 'top20' && !isPrizeDay(state, row.day)) throw new HttpError(409, noPrizeFinalMessage(ctx, state, true))
   const live = currentFinal(ctx, state)
   if (!row || !live || row.day !== live.day || row.phase !== live.phase) throw new HttpError(409, 'Este confronto expirou.')
   if (row.used) throw new HttpError(409, 'Voto já registrado.')
@@ -289,8 +316,10 @@ export async function finalVote(ctx, state, visitor, token, winner) {
 // ---------- reações ao prêmio ----------
 
 const EMOJI = /^(?:\p{Extended_Pictographic}|\p{Emoji_Component}|‍|️|⃣)+$/u
+// reações ficam no próximo dia de prêmio; sem prêmio agendado, no dia corrente (o card nem aparece)
+const reactionDay = (ctx, state) => prizeDayOf(ctx, state, ctx.now()) || localDay(ctx.now(), state.timezone)
 export async function reactions(ctx, state, visitor) {
-  const day = prizeDayOf(ctx, state, ctx.now())
+  const day = reactionDay(ctx, state)
   const [items, mine] = await Promise.all([
     ctx.db.all('SELECT emoji, COUNT(*) AS count FROM reactions WHERE state = ? AND day = ? GROUP BY emoji ORDER BY count DESC, MIN(created_at) LIMIT 8', [state.slug, day]),
     ctx.db.get('SELECT emoji FROM reactions WHERE state = ? AND day = ? AND visitor = ?', [state.slug, day, visitor])
@@ -299,7 +328,7 @@ export async function reactions(ctx, state, visitor) {
 }
 
 export async function react(ctx, state, visitor, emoji) {
-  const day = prizeDayOf(ctx, state, ctx.now())
+  const day = reactionDay(ctx, state)
   const value = String(emoji || '').trim()
   if (!value) {
     await ctx.db.run('DELETE FROM reactions WHERE state = ? AND day = ? AND visitor = ?', [state.slug, day, visitor])

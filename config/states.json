@@ -1,6 +1,8 @@
 {
   "$comment": "Configuração multiestado. Cada UF tem slug (subdomínio/prefixo), nome, capital, nome de exibição, fuso IANA e prêmio. domains: domínios próprios opcionais para a UF. legacyDomains: domínios antigos que recebem 301 para a UF indicada.",
   "defaultState": null,
+  "$prizeDays": "Dias (data local da UF, AAAA-MM-DD) com final do Top 20 valendo prêmio, das 21h às 21h30. Fora deles só há o Fashion of the Day (Top 10, 20h–21h). Lista vazia = sem final com prêmio. A env PRIZE_DAYS substitui esta lista; uma UF pode ter \"prizeDays\" próprio.",
+  "prizeDays": ["2026-12-25"],
   "legacyDomains": {
     "whoismorefashionbh.com": "mg",
     "www.whoismorefashionbh.com": "mg"

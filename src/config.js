@@ -29,6 +29,16 @@ export function loadConfig(env = process.env) {
     if (host && bySlug.has(slug?.toLowerCase())) domainMap.set(host.toLowerCase(), slug.toLowerCase())
   }
 
+  // Dias com final do Top 20 valendo prêmio (data local da UF, 'AAAA-MM-DD').
+  // PRIZE_DAYS (env, separado por vírgula) substitui o "prizeDays" do states.json; PRIZE_DAYS=none desliga.
+  // Vazio/ausente: vale o states.json ("prizeDays" do site; uma UF pode ter o seu próprio "prizeDays").
+  const envPrizeDays = (env.PRIZE_DAYS || '').trim()
+  const prizeDaysOverride = envPrizeDays ? parsePrizeDays(envPrizeDays.toLowerCase() === 'none' ? [] : envPrizeDays.split(','), 'PRIZE_DAYS') : null
+  const sitePrizeDays = parsePrizeDays(site.prizeDays || [], 'states.json prizeDays')
+  for (const state of states) {
+    state.prizeDays = prizeDaysOverride || (Array.isArray(state.prizeDays) ? parsePrizeDays(state.prizeDays, `states.json ${state.slug}.prizeDays`) : sitePrizeDays)
+  }
+
   const production = env.NODE_ENV === 'production'
   return {
     production,
@@ -61,10 +71,20 @@ export function loadConfig(env = process.env) {
     domainMap,
     defaultState: site.defaultState || null,
     schedule: site.schedule,
+    prizeDays: prizeDaysOverride || sitePrizeDays,
     prices: site.prices,
     plans: site.plans,
     terms
   }
+}
+
+function parsePrizeDays(list, source) {
+  const days = list.map(item => String(item).trim()).filter(Boolean)
+  for (const day of days) {
+    const valid = /^\d{4}-\d{2}-\d{2}$/.test(day) && new Date(day + 'T00:00:00Z').toISOString().slice(0, 10) === day
+    if (!valid) throw new Error(`${source}: data inválida "${day}" (use AAAA-MM-DD)`)
+  }
+  return [...new Set(days)].sort()
 }
 
 export function termsFor(config, state) {
