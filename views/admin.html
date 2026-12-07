@@ -50,7 +50,7 @@ label.confirm{display:flex;gap:.4rem;align-items:center;font-weight:700;font-siz
 <p id="reviewHint" hidden><small>Conferência manual: confira o CPF (situação cadastral na Receita), se o nome bate e se a data de nascimento dá 18+. Ao aprovar ou recusar, o CPF completo é apagado; fica só a impressão digital (HMAC).</small></p>
 <div id="review"></div>
 <h2>Fotos novas (perfis já publicados)</h2><div id="photoUpdates"></div>
-<h2>Indicações (convidar)</h2><div id="nominations"></div>
+<h2>Indicações (convidar)</h2><p><button type="button" id="resetInvited" class="ghost" hidden></button></p><div id="nominations"></div>
 <h2>Pedidos de remoção</h2><div id="removals"></div>
 <h2>Prêmios do Top 20</h2><div id="prizes"></div>
 <h2>Perfis publicados</h2><div id="publishedList"></div>
@@ -86,6 +86,26 @@ function boostActions(row) {
     button('Despublicar', 'profile', row.id, 'unpublish', 'danger'))
 }
 let defaultBoost = 50
+// Convidar no Instagram: copia a mensagem pronta, abre a conversa com a pessoa na conta logada no navegador
+// e marca a indicação como "invited". Você só cola (Ctrl+V) e envia.
+function inviteButton(row, data) {
+  const state = data.states.find(item => item.slug === row.state) || { displayName: row.state.toUpperCase(), slug: row.state }
+  const link = (data.siteUrl || location.origin) + '/' + state.slug + '/modelo/verificar'
+  const text = (data.inviteMessage || 'Oi, @{instagram}! Quer participar do {estado}? {link}')
+    .replaceAll('{instagram}', row.instagram).replaceAll('{estado}', state.displayName).replaceAll('{link}', link)
+  const node = el('button', { type: 'button', className: 'ghost', textContent: row.status === 'invited' ? 'Convidar de novo' : 'Convidar no Instagram' })
+  node.addEventListener('click', async () => {
+    // copia antes de abrir a aba (a cópia exige a página em foco) e abre a aba no mesmo clique (senão o pop-up é bloqueado)
+    const copying = navigator.clipboard ? navigator.clipboard.writeText(text).then(() => true, () => false) : Promise.resolve(false)
+    const dm = window.open('https://ig.me/m/' + encodeURIComponent(row.instagram), '_blank')
+    const copied = await copying
+    if (!copied) window.prompt('Copie a mensagem (Ctrl+C) e cole na conversa:', text)
+    if (!dm) alert('Libere pop-ups para este site para abrir a conversa no Instagram.')
+    if (row.status !== 'invited') await act('nomination', row.id, 'invited', node)
+    byId('msg').textContent = 'Mensagem copiada para @' + row.instagram + '. Cole (Ctrl+V) na conversa do Instagram e envie.'
+  })
+  return node
+}
 const birth = value => value ? value.split('-').reverse().join('/') : ''
 // Conferência manual de CPF (IDENTITY_PROVIDER=manual): dados completos para checar por fora antes de aprovar.
 function identityCell(row, manual) {
@@ -147,8 +167,13 @@ async function load() {
   table('nominations', ['UF', '@ indicado', 'Vezes', 'Status', 'Quando', 'Ações'], data.nominations.map(row => [
     row.state.toUpperCase(), el('a', { href: 'https://www.instagram.com/' + encodeURIComponent(row.instagram) + '/', target: '_blank', rel: 'noopener', textContent: '@' + row.instagram }),
     String(row.times), el('span', { className: 'pill', textContent: row.status }), date(row.created_at),
-    el('div', { className: 'actions' }, button('Marcar convidada', 'nomination', row.id, 'invited', 'ghost'), button('Descartar', 'nomination', row.id, 'dismissed', 'danger'))
+    el('div', { className: 'actions' }, inviteButton(row, data),
+      row.status === 'invited' ? button('Voltar para nova', 'nomination', row.id, 'new', 'ghost') : null,
+      button('Descartar', 'nomination', row.id, 'dismissed', 'danger'))
   ]))
+  const invitedCount = data.nominations.filter(row => row.status === 'invited').length
+  byId('resetInvited').hidden = invitedCount === 0
+  byId('resetInvited').textContent = 'Voltar todas as convidadas para "nova" (' + invitedCount + ')'
   table('removals', ['UF', 'Qual foto', 'Contato', 'Motivo', 'Quando', 'Ações'], data.removals.map(row => [
     row.state.toUpperCase(), row.subject, row.contact, row.reason || '', date(row.created_at),
     el('div', { className: 'actions' }, button('Resolvido', 'removal', row.id, 'done'), button('Descartar', 'removal', row.id, 'dismissed', 'danger'))
@@ -177,6 +202,7 @@ byId('login').addEventListener('submit', async event => {
 })
 byId('logout').addEventListener('click', async () => { await fetch(ADMIN + '/api/logout', { method: 'POST' }); location.reload() })
 byId('refresh').addEventListener('click', load)
+byId('resetInvited').addEventListener('click', event => { if (confirm('Voltar todas as indicações "invited" para "nova"?')) act('nomination', '', 'reset-invited', event.currentTarget) })
 byId('state').addEventListener('change', load)
 if (authed) { byId('panel').hidden = false; load() } else byId('login').hidden = false
 </script>

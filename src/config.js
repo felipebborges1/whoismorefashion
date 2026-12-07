@@ -79,6 +79,7 @@ export function loadConfig(env = process.env) {
     defaultState: site.defaultState || null,
     schedule: site.schedule,
     prizeDays: prizeDaysOverride || sitePrizeDays,
+    inviteMessage: site.inviteMessage || '',
     prices: site.prices,
     plans: site.plans,
     terms

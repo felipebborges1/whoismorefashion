@@ -65,6 +65,9 @@ export async function overview(ctx, stateFilter) {
     identityProvider: ctx.identity.name,
     manualCpf: Boolean(ctx.identity.manual),
     boostDuels: ctx.config.plans.boostDuels,
+    // Convite por DM: o painel monta a mensagem e abre a conversa no Instagram; o envio é manual (a API não permite iniciar DMs).
+    inviteMessage: ctx.config.inviteMessage,
+    siteUrl: ctx.config.publicHost ? `${ctx.config.publicScheme}://${ctx.config.publicHost}` : '',
     states: ctx.config.states.map(state => ({ slug: state.slug, uf: state.uf, displayName: state.displayName, published: publishedBy.get(state.slug) || 0 })),
     review: review.map(identityCheck).map(row => ({ ...row, email: mask(row.email), phone: mask(row.phone), photo: media(row.pending_photo_id) })),
     photoUpdates: photoUpdates.map(row => ({ ...row, photo: media(row.photo_id), pending: media(row.pending_photo_id) })),
@@ -124,7 +127,12 @@ export async function adminAction(ctx, body) {
       ], 'write')
     } else throw new HttpError(400, 'Ação inválida.')
   } else if (kind === 'nomination') {
-    if (!['invited', 'dismissed'].includes(action)) throw new HttpError(400, 'Ação inválida.')
+    if (action === 'reset-invited') {
+      // volta TODAS as indicações "invited" para "new" (ex.: para convidar de novo pelo botão do Instagram)
+      await db.run("UPDATE nominations SET status = 'new' WHERE status = 'invited'")
+      return { ok: true }
+    }
+    if (!['invited', 'dismissed', 'new'].includes(action)) throw new HttpError(400, 'Ação inválida.')
     const row = await db.get('SELECT state, instagram FROM nominations WHERE id = ?', [target])
     if (!row) throw new HttpError(404, 'Indicação não encontrada.')
     await db.run("UPDATE nominations SET status = ? WHERE state = ? AND instagram = ? AND status IN ('new', 'invited')", [action, row.state, row.instagram])

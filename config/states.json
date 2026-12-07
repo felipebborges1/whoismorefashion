@@ -3,6 +3,7 @@
   "defaultState": null,
   "$prizeDays": "Dias (data local da UF, AAAA-MM-DD) com final do Top 20 valendo prêmio, das 21h às 21h30. Fora deles só há o Fashion of the Day (Top 10, 20h–21h). Lista vazia = sem final com prêmio. A env PRIZE_DAYS substitui esta lista; uma UF pode ter \"prizeDays\" próprio.",
   "prizeDays": ["2026-12-25"],
+  "inviteMessage": "Oi, @{instagram}! Tudo bem? 😊\n\nAqui é do Who is More Fashion, um jogo de looks em que o público vota em duelos e a mais votada leva R$ 500. Você foi indicada por alguém que curte o seu estilo e queríamos te convidar para participar do {estado}.\n\nÉ grátis, só para maiores de 18 e você entra só se quiser: o cadastro é feito por você mesma, com a sua foto. As primeiras participantes entram como fundadoras, com impulso grátis.\n\nPara participar: {link}\n\nSe não tiver interesse, tudo bem, não te mandamos mais mensagem 🙏",
   "legacyDomains": {
     "whoismorefashionbh.com": "mg",
     "www.whoismorefashionbh.com": "mg"
