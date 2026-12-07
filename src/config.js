@@ -51,6 +51,13 @@ export function loadConfig(env = process.env) {
     publicHost: (env.PUBLIC_HOST || '').toLowerCase().replace(/^www\./, ''),
     publicScheme: env.PUBLIC_SCHEME || (production ? 'https' : 'http'),
     adminPassword: env.ADMIN_PASSWORD || '',
+    // Endereço secreto do painel (ex.: /painel-k29xq7). Com ele definido, /admin responde 404.
+    adminPath: (() => {
+      const raw = String(env.ADMIN_PATH || '/admin').trim().replace(/\/+$/, '')
+      const value = raw.startsWith('/') ? raw : '/' + raw
+      if (!/^\/[A-Za-z0-9_-]{4,64}$/.test(value)) throw new Error('ADMIN_PATH inválido: use só letras, números, - e _ (4 a 64), ex.: /painel-k29xq7')
+      return value
+    })(),
     // Pré-lançamento fechado: com SITE_PASSWORD o site inteiro pede senha (HTTP Basic) e os stubs são permitidos em produção.
     sitePassword: env.SITE_PASSWORD || '',
     secret: env.APP_SECRET || (production ? '' : 'dev-secret-nao-use-em-producao'),

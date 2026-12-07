@@ -1,12 +1,18 @@
 import { readFileSync, readdirSync } from 'node:fs'
+import { createHash } from 'node:crypto'
 import path from 'node:path'
 import { ROOT } from './config.js'
 import { escapeHtml, formatBRL, formatPrize } from './util.js'
 import { countEligible } from './profiles.js'
 
 const templates = new Map()
+// Cache-busting: os arquivos de /static ficam 7 dias em cache no navegador; a URL leva o hash do conteúdo,
+// então cada deploy com mudança gera uma URL nova e o navegador baixa a versão atual na hora.
+const assetVersion = file => createHash('sha256').update(readFileSync(path.join(ROOT, 'public/static', file))).digest('hex').slice(0, 10)
+const versions = Object.fromEntries(['app.mjs', 'fashion-bg.jpg', 'ranking-display.ttf'].map(file => [file, assetVersion(file)]))
+const versioned = html => html.replace(/\/static\/(app\.mjs|fashion-bg\.jpg|ranking-display\.ttf)(?![?\w])/g, (_, file) => `/static/${file}?v=${versions[file]}`)
 for (const file of readdirSync(path.join(ROOT, 'views'))) {
-  if (file.endsWith('.html')) templates.set(file.replace(/\.html$/, ''), readFileSync(path.join(ROOT, 'views', file), 'utf8'))
+  if (file.endsWith('.html')) templates.set(file.replace(/\.html$/, ''), versioned(readFileSync(path.join(ROOT, 'views', file), 'utf8')))
 }
 
 export function render(name, vars) {

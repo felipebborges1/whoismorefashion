@@ -60,6 +60,7 @@ label.confirm{display:flex;gap:.4rem;align-items:center;font-weight:700;font-siz
 <script type="module">
 const byId = id => document.getElementById(id)
 const authed = '{{authed}}' === '1'
+const ADMIN = '{{adminBase}}'
 const msg = byId('msg')
 const date = value => value ? new Date(value).toLocaleString('pt-BR') : ''
 const money = cents => cents == null ? '' : (cents / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })
@@ -105,7 +106,7 @@ function table(target, headers, rows) {
 async function act(kind, id, action, node, extra = {}) {
   node.disabled = true
   try {
-    const response = await fetch('/api/admin/action', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind, id, action, ...extra }) })
+    const response = await fetch(ADMIN + '/api/action', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind, id, action, ...extra }) })
     const data = await response.json()
     if (!response.ok) throw new Error(data.error)
     msg.textContent = 'Feito.'
@@ -114,7 +115,7 @@ async function act(kind, id, action, node, extra = {}) {
 }
 
 async function load() {
-  const response = await fetch('/api/admin/overview?state=' + byId('state').value)
+  const response = await fetch(ADMIN + '/api/overview?state=' + byId('state').value)
   if (response.status === 401) { byId('panel').hidden = true; byId('login').hidden = false; return }
   const data = await response.json()
   byId('terms').textContent = data.termsVersion
@@ -169,12 +170,12 @@ async function load() {
 
 byId('login').addEventListener('submit', async event => {
   event.preventDefault()
-  const response = await fetch('/api/admin/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: event.currentTarget.elements.password.value }) })
+  const response = await fetch(ADMIN + '/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: event.currentTarget.elements.password.value }) })
   const data = await response.json()
   if (!response.ok) { alert(data.error); return }
   location.reload()
 })
-byId('logout').addEventListener('click', async () => { await fetch('/api/admin/logout', { method: 'POST' }); location.reload() })
+byId('logout').addEventListener('click', async () => { await fetch(ADMIN + '/api/logout', { method: 'POST' }); location.reload() })
 byId('refresh').addEventListener('click', load)
 byId('state').addEventListener('change', load)
 if (authed) { byId('panel').hidden = false; load() } else byId('login').hidden = false

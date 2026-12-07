@@ -19,6 +19,8 @@ services:
         generateValue: true
       - key: ADMIN_PASSWORD
         sync: false
+      - key: ADMIN_PATH           # endereço secreto do painel, ex.: /painel-k29xq7 (/admin passa a dar 404)
+        sync: false
       - key: PUBLIC_HOST          # modo caminho: whoismorefashion.com.br/rj, /sp... (BASE_DOMAIN vazio)
         sync: false
       - key: BASE_DOMAIN          # deixe vazio no modo caminho; use só com DNS curinga (*.dominio)

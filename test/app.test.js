@@ -131,10 +131,10 @@ test('consentimento: indicação não publica; só entra após 18+, termo, foto 
   assert.ok(own.raw.equals(PNG), 'BLOB volta byte a byte igual ao enviado')
 
   const admin = env.client()
-  assert.equal((await admin.post('/api/admin/action', { json: { kind: 'profile', id: profile.id, action: 'approve' } })).status, 401)
-  assert.equal((await admin.post('/api/admin/login', { json: { password: 'senha-admin-de-teste' } })).status, 200)
-  assert.equal((await admin.post('/api/admin/action', { json: { kind: 'profile', id: profile.id, action: 'approve' } })).status, 200)
-  const overview = (await admin.get('/api/admin/overview?state=mg')).data
+  assert.equal((await admin.post('/admin/api/action', { json: { kind: 'profile', id: profile.id, action: 'approve' } })).status, 401)
+  assert.equal((await admin.post('/admin/api/login', { json: { password: 'senha-admin-de-teste' } })).status, 200)
+  assert.equal((await admin.post('/admin/api/action', { json: { kind: 'profile', id: profile.id, action: 'approve' } })).status, 200)
+  const overview = (await admin.get('/admin/api/overview?state=mg')).data
   assert.ok(!overview.nominations.some(n => n.instagram === 'nova.fashion'), 'indicação vira "joined"')
 
   // agora está elegível (sem limite pago, contamos pelo banco)
@@ -145,12 +145,12 @@ test('consentimento: indicação não publica; só entra após 18+, termo, foto 
   assert.equal((await angel.get('/mg/api/modelo')).data.instagram, 'nova.fashion')
 
   // impulso grátis pelo admin (fundadoras): soma duelos; valida quantidade; exige login
-  assert.equal((await env.client().post('/api/admin/action', { json: { kind: 'profile', id: profile.id, action: 'boost', duels: 50 } })).status, 401)
-  assert.equal((await admin.post('/api/admin/action', { json: { kind: 'profile', id: profile.id, action: 'boost', duels: 0 } })).status, 400)
-  assert.equal((await admin.post('/api/admin/action', { json: { kind: 'profile', id: profile.id, action: 'boost', duels: 50 } })).status, 200)
-  assert.equal((await admin.post('/api/admin/action', { json: { kind: 'profile', id: profile.id, action: 'boost', duels: 25 } })).status, 200)
+  assert.equal((await env.client().post('/admin/api/action', { json: { kind: 'profile', id: profile.id, action: 'boost', duels: 50 } })).status, 401)
+  assert.equal((await admin.post('/admin/api/action', { json: { kind: 'profile', id: profile.id, action: 'boost', duels: 0 } })).status, 400)
+  assert.equal((await admin.post('/admin/api/action', { json: { kind: 'profile', id: profile.id, action: 'boost', duels: 50 } })).status, 200)
+  assert.equal((await admin.post('/admin/api/action', { json: { kind: 'profile', id: profile.id, action: 'boost', duels: 25 } })).status, 200)
   assert.equal((await env.ctx.db.get('SELECT boost_remaining FROM profiles WHERE id = ?', [profile.id])).boost_remaining, 75)
-  assert.equal((await admin.get('/api/admin/overview?state=mg')).data.boostDuels, 50)
+  assert.equal((await admin.get('/admin/api/overview?state=mg')).data.boostDuels, 50)
 
   r = await angel.post('/mg/api/verificacao', { json: { action: 'retirar', confirmar: true } })
   assert.equal(r.data.step, 'retirado')
@@ -507,8 +507,8 @@ test('CPF manual: adulta vai direto ao termo, CPF cifrado; admin confere, aprova
 
     // admin
     const admin = manual.client()
-    await admin.post('/api/admin/login', { json: { password: 'senha-admin-de-teste' } })
-    const overview = (await admin.get('/api/admin/overview?state=mg')).data
+    await admin.post('/admin/api/login', { json: { password: 'senha-admin-de-teste' } })
+    const overview = (await admin.get('/admin/api/overview?state=mg')).data
     assert.equal(overview.manualCpf, true)
     const review = overview.review.find(item => item.instagram === 'adulta.manual')
     assert.equal(review.cpf, '529.982.247-25', 'CPF decifrado e formatado para o admin')
@@ -518,21 +518,21 @@ test('CPF manual: adulta vai direto ao termo, CPF cifrado; admin confere, aprova
     assert.ok(!('cpf_enc' in review), 'texto cifrado não vai para o navegador')
 
     const id = (await manual.ctx.db.get("SELECT id FROM profiles WHERE instagram = 'adulta.manual'")).id
-    r = await admin.post('/api/admin/action', { json: { kind: 'profile', id, action: 'approve' } })
+    r = await admin.post('/admin/api/action', { json: { kind: 'profile', id, action: 'approve' } })
     assert.equal(r.status, 400, 'sem o checkbox não aprova')
     assert.equal((await manual.ctx.db.get('SELECT status FROM profiles WHERE id = ?', [id])).status, 'review')
-    r = await admin.post('/api/admin/action', { json: { kind: 'profile', id, action: 'approve', conferido: true } })
+    r = await admin.post('/admin/api/action', { json: { kind: 'profile', id, action: 'approve', conferido: true } })
     assert.equal(r.status, 200)
     row = await manual.ctx.db.get('SELECT * FROM profiles WHERE id = ?', [id])
     assert.equal(row.status, 'approved')
     assert.equal(row.cpf_enc, null, 'CPF cifrado apagado após aprovar')
     assert.ok(row.cpf_hmac, 'fica só o HMAC')
     assert.equal(row.cpf_checked_at, manual.clock.t)
-    const published = (await admin.get('/api/admin/overview?state=mg')).data.published.find(item => item.id === id)
+    const published = (await admin.get('/admin/api/overview?state=mg')).data.published.find(item => item.id === id)
     assert.equal(published.cpf_checked_at, manual.clock.t)
 
     const rejectId = (await manual.ctx.db.get("SELECT id FROM profiles WHERE instagram = 'recusada.manual'")).id
-    r = await admin.post('/api/admin/action', { json: { kind: 'profile', id: rejectId, action: 'reject' } })
+    r = await admin.post('/admin/api/action', { json: { kind: 'profile', id: rejectId, action: 'reject' } })
     assert.equal(r.status, 200)
     row = await manual.ctx.db.get('SELECT * FROM profiles WHERE id = ?', [rejectId])
     assert.equal(row.status, 'rejected')
@@ -578,4 +578,20 @@ test('CPF: modo manual é permitido em produção aberta; stub continua proibido
   assert.equal(decryptText('s', 'cpf-enc:v1', a, 'p1'), '52998224725')
   assert.equal(decryptText('s', 'cpf-enc:v1', a, 'p2'), null, 'ligado ao perfil')
   assert.equal(decryptText('outro', 'cpf-enc:v1', a, 'p1'), null)
+})
+
+test('admin em caminho secreto: /admin some, API sob o caminho, login com limite de tentativas', async () => {
+  const sec = await startApp({ env: { ADMIN_PATH: '/painel-k29xq7' } })
+  try {
+    const c = sec.client()
+    assert.equal((await c.get('/admin')).status, 404)
+    assert.equal((await c.post('/admin/api/login', { json: { password: 'senha-admin-de-teste' } })).status, 404)
+    const page = await c.get('/painel-k29xq7')
+    assert.equal(page.status, 200)
+    assert.match(page.headers['x-robots-tag'], /noindex/)
+    for (let i = 0; i < 5; i++) assert.equal((await c.post('/painel-k29xq7/api/login', { json: { password: 'errada' } })).status, 401)
+    assert.equal((await c.post('/painel-k29xq7/api/login', { json: { password: 'senha-admin-de-teste' } })).status, 429, 'bloqueia após 5 erros')
+    const other = sec.client()
+    assert.equal((await other.get('/painel-k29xq7/api/overview')).status, 401)
+  } finally { await sec.close() }
 })

@@ -119,11 +119,19 @@ export async function createApp(options = {}) {
   })
 
   // ---------- admin (global, todas as UFs) ----------
-  app.get('/admin', (req, res) => res.type('html').send(render('admin', { authed: req.session?.admin ? '1' : '' })))
-  app.post('/api/admin/login', wrap((req, res) => adminLogin(ctx, req, res, input(req).password)))
-  app.post('/api/admin/logout', wrap((req, res) => adminLogout(ctx, req, res)))
-  app.get('/api/admin/overview', wrap(req => { requireAdmin(req); return overview(ctx, req.query.state) }))
-  app.post('/api/admin/action', wrap(req => { requireAdmin(req); return adminAction(ctx, input(req)) }))
+  // Painel admin: em ADMIN_PATH (secreto) — página e API ficam sob esse caminho; /admin só existe se for o padrão.
+  const adminBase = config.adminPath
+  const noIndex = (req, res, next) => { res.set({ 'X-Robots-Tag': 'noindex, nofollow', 'Cache-Control': 'no-store' }); next() }
+  app.get(adminBase, noIndex, (req, res) => res.type('html').send(render('admin', { authed: req.session?.admin ? '1' : '', adminBase })))
+  app.post(adminBase + '/api/login', noIndex, wrap((req, res) => {
+    const key = 'admin:' + (req.ip || '')
+    if (adminLoginBlocked(key)) throw new HttpError(429, 'Muitas tentativas. Tente de novo em 15 minutos.')
+    return adminLogin(ctx, req, res, input(req).password).then(ok => { adminLoginReset(key); return ok }, error => { if (error.status === 401) adminLoginFailed(key); throw error })
+  }))
+  app.post(adminBase + '/api/logout', noIndex, wrap((req, res) => adminLogout(ctx, req, res)))
+  app.get(adminBase + '/api/overview', noIndex, wrap(req => { requireAdmin(req); return overview(ctx, req.query.state) }))
+  app.post(adminBase + '/api/action', noIndex, wrap(req => { requireAdmin(req); return adminAction(ctx, input(req)) }))
+  app.get('/robots.txt', (req, res) => res.type('text/plain').send('User-agent: *\nDisallow: /api/\n'))
 
   // ---------- mídia (só perfis elegíveis são públicos) ----------
   app.get('/media/:id', handle(async (req, res) => {
@@ -309,3 +317,21 @@ function sitePasswordGate(password) {
     res.set('WWW-Authenticate', 'Basic realm="Pre-lancamento", charset="UTF-8"').status(401).send('Acesso restrito (pré-lançamento).')
   }
 }
+
+
+// Limite de tentativas de login do admin: 5 erros por IP a cada 15 min (em memória; zera ao reiniciar).
+const adminFailures = new Map()
+const ADMIN_WINDOW_MS = 15 * 60_000
+function adminLoginBlocked(key) {
+  const entry = adminFailures.get(key)
+  if (!entry) return false
+  if (Date.now() - entry.first > ADMIN_WINDOW_MS) { adminFailures.delete(key); return false }
+  return entry.count >= 5
+}
+function adminLoginFailed(key) {
+  const entry = adminFailures.get(key)
+  if (!entry || Date.now() - entry.first > ADMIN_WINDOW_MS) adminFailures.set(key, { first: Date.now(), count: 1 })
+  else entry.count++
+  if (adminFailures.size > 10_000) adminFailures.clear()
+}
+function adminLoginReset(key) { adminFailures.delete(key) }
