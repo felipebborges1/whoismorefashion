@@ -1,8 +1,8 @@
 import { randomInt } from 'node:crypto'
-import { id, sha256, hmac, HttpError, normalizeInstagram, sniffImage } from './util.js'
+import { id, sha256, hmac, encryptText, HttpError, normalizeInstagram, sniffImage } from './util.js'
 import { termsFor } from './config.js'
 import { ensureSession } from './sessions.js'
-import { validCpf, ageOn } from './adapters/identity.js'
+import { validCpf, validDate, ageOn, CPF_ENC_LABEL } from './adapters/identity.js'
 import { withdrawProfile, ELIGIBLE, publicProfile } from './profiles.js'
 import { q } from './db.js'
 import { localDay } from './time.js'
@@ -43,6 +43,7 @@ function view(ctx, req, profile, extra = {}) {
     termsText: terms.terms,
     privacyText: terms.privacy,
     simulatedCpf: Boolean(ctx.identity.simulated),
+    manualCpf: Boolean(ctx.identity.manual),
     needsConsent: false,
     ...extra
   }
@@ -117,8 +118,8 @@ export async function verificationAction(ctx, req, res, body) {
         return view(ctx, req, null, { step: 'inicio', needsConsent: true, instagram, email })
       }
       const fresh = {
-        state: state.slug, instagram, email, email_verified: 0, phone: null, phone_verified: 0, cpf_hmac: null, cpf_name: null,
-        birth_date: null, adult: 0, cpf_tries: 3, privacy_accepted_at: ctx.now(), terms_version: null, terms_accepted_at: null,
+        state: state.slug, instagram, email, email_verified: 0, phone: null, phone_verified: 0, cpf_hmac: null, cpf_enc: null,
+        cpf_checked_at: null, cpf_name: null, birth_date: null, adult: 0, cpf_tries: 3, privacy_accepted_at: ctx.now(), terms_version: null, terms_accepted_at: null,
         status: 'draft', step: 'email-codigo', photo_id: null, pending_photo_id: null, rating: 1000, wins: 0, losses: 0,
         boost_remaining: 0, withdrawn_at: null
       }
@@ -176,6 +177,19 @@ export async function verificationAction(ctx, req, res, body) {
     case 'cpf': {
       requireStep(ctx, profile, 'cpf')
       if (profile.cpf_tries <= 0) { await set(ctx, profile, { step: 'cpf-bloqueado' }); return view(ctx, req, profile) }
+      const manual = Boolean(ctx.identity.manual)
+      let declaredName = null
+      let declaredBirth = null
+      if (manual) {
+        // conferidos à mão pelo admin antes de publicar; erros de digitação aqui não gastam tentativa
+        declaredName = String(body.nome || '').trim().replace(/\s+/g, ' ')
+        if (declaredName.length < 5 || declaredName.length > 120 || !declaredName.includes(' ') || /[^\p{L}\p{M} .'-]/u.test(declaredName)) {
+          throw new HttpError(400, 'Informe seu nome completo, como está no CPF.')
+        }
+        declaredBirth = validDate(body.nascimento)
+        const today = localDay(ctx.now(), state.timezone)
+        if (!declaredBirth || declaredBirth > today || declaredBirth < '1900-01-01') throw new HttpError(400, 'Informe uma data de nascimento válida.')
+      }
       const cpf = validCpf(body.cpf)
       const fail = async message => {
         const tries = profile.cpf_tries - 1
@@ -187,6 +201,22 @@ export async function verificationAction(ctx, req, res, body) {
       const fingerprint = hmac(ctx.config.secret, 'cpf:' + cpf)
       const taken = await db.get("SELECT 1 FROM profiles WHERE state = ? AND cpf_hmac = ? AND id != ? AND status NOT IN ('withdrawn', 'rejected')", [state.slug, fingerprint, profile.id])
       if (taken) throw new HttpError(409, 'Este CPF já está vinculado a outro perfil neste estado.')
+      if (manual) {
+        const age = ageOn(declaredBirth, localDay(ctx.now(), state.timezone))
+        if (age < 18) {
+          // menor de idade (pela data declarada): encerra e guarda só o mínimo (sem nome/data de nascimento)
+          const minor = { cpf_hmac: fingerprint, adult: 0, status: 'minor', cpf_name: null, birth_date: null, cpf_enc: null }
+          await withdrawProfile(ctx, profile.id, 'minor', [setStatement(profile, minor)])
+          Object.assign(profile, minor)
+          return view(ctx, req, { ...profile, status: 'minor' })
+        }
+        // 18+ declarado: o admin confere CPF, nome e idade antes de aprovar (sem etapa 'cpf-confirmar')
+        await set(ctx, profile, {
+          cpf_hmac: fingerprint, cpf_enc: encryptText(ctx.config.secret, CPF_ENC_LABEL, cpf, profile.id),
+          cpf_checked_at: null, cpf_name: declaredName, birth_date: declaredBirth, adult: 1, step: 'termo'
+        })
+        return view(ctx, req, profile)
+      }
       const person = await ctx.identity.lookup(cpf)
       if (!person.found || !person.birthDate) return await fail('Não conseguimos conferir este CPF.')
       await set(ctx, profile, { cpf_hmac: fingerprint, cpf_name: person.name, birth_date: person.birthDate, step: 'cpf-confirmar' })

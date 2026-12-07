@@ -26,6 +26,10 @@ td .actions{display:flex;gap:.3rem;flex-wrap:wrap}
 #login{max-width:24rem;margin:4rem auto;display:grid;gap:.7rem}
 #msg{font-weight:700;min-height:1.3em}
 .states{display:flex;flex-wrap:wrap;gap:.3rem}
+.actions.col{flex-direction:column;align-items:stretch;min-width:13rem}
+label.confirm{display:flex;gap:.4rem;align-items:center;font-weight:700;font-size:.85rem}label.confirm input{min-height:auto;width:18px;height:18px}
+.idcheck{display:grid;gap:.15rem;min-width:15rem}.idcheck code{font-size:1rem;font-weight:700;letter-spacing:.03em}
+.warn{color:#942e31;font-weight:800}
 .states span{background:#fff;border-radius:8px;padding:.2rem .45rem;font-size:.8rem}
 </style>
 <main>
@@ -41,7 +45,9 @@ td .actions{display:flex;gap:.3rem;flex-wrap:wrap}
 <p>Versão do termo vigente: <strong id="terms"></strong>. Regra: só entra nos duelos quem verificou 18+, aceitou o termo vigente, enviou a própria foto e foi aprovado aqui.</p>
 <div class="states" id="published"></div>
 <p id="msg" role="status"></p>
-<h2>Cadastros em revisão</h2><div id="review"></div>
+<h2>Cadastros em revisão</h2>
+<p id="reviewHint" hidden><small>Conferência manual: confira o CPF (situação cadastral na Receita), se o nome bate e se a data de nascimento dá 18+. Ao aprovar ou recusar, o CPF completo é apagado; fica só a impressão digital (HMAC).</small></p>
+<div id="review"></div>
 <h2>Fotos novas (perfis já publicados)</h2><div id="photoUpdates"></div>
 <h2>Indicações (convidar)</h2><div id="nominations"></div>
 <h2>Pedidos de remoção</h2><div id="removals"></div>
@@ -64,10 +70,20 @@ function el(tag, props = {}, ...children) {
   return node
 }
 function img(src) { return src ? el('img', { src, alt: '', loading: 'lazy' }) : '' }
-function button(label, kind, id, action, style = '') {
+function button(label, kind, id, action, style = '', extra = () => ({})) {
   const node = el('button', { type: 'button', textContent: label, className: style })
-  node.addEventListener('click', () => act(kind, id, action, node))
+  node.addEventListener('click', () => act(kind, id, action, node, extra()))
   return node
+}
+const birth = value => value ? value.split('-').reverse().join('/') : ''
+// Conferência manual de CPF (IDENTITY_PROVIDER=manual): dados completos para checar por fora antes de aprovar.
+function identityCell(row, manual) {
+  if (!manual) return el('div', {}, row.cpf_name || '', el('br'), el('small', { textContent: row.adult ? '18+ verificado' : 'NÃO verificado' }))
+  return el('div', { className: 'idcheck' },
+    el('div', {}, el('b', { textContent: 'CPF: ' }), row.cpf ? el('code', { textContent: row.cpf }) : el('em', { textContent: 'não disponível (cadastro anterior ao modo manual)' })),
+    el('div', {}, el('b', { textContent: 'Nome: ' }), row.cpf_name || '—'),
+    el('div', {}, el('b', { textContent: 'Nascimento: ' }), birth(row.birth_date) || '—', row.age != null ? ' (' + row.age + ' anos)' : ''),
+    row.age != null && row.age < 18 ? el('div', { className: 'warn', textContent: 'Menor de 18 pela data declarada' }) : null)
 }
 function table(target, headers, rows) {
   const host = byId(target)
@@ -76,10 +92,10 @@ function table(target, headers, rows) {
     el('tbody', {}, ...rows.map(cells => el('tr', {}, ...cells.map(cell => el('td', {}, cell)))))))
 }
 
-async function act(kind, id, action, node) {
+async function act(kind, id, action, node, extra = {}) {
   node.disabled = true
   try {
-    const response = await fetch('/api/admin/action', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind, id, action }) })
+    const response = await fetch('/api/admin/action', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind, id, action, ...extra }) })
     const data = await response.json()
     if (!response.ok) throw new Error(data.error)
     msg.textContent = 'Feito.'
@@ -95,11 +111,23 @@ async function load() {
   const select = byId('state')
   if (select.options.length === 1) for (const state of data.states) select.append(el('option', { value: state.slug, textContent: state.uf + ' · ' + state.displayName }))
   byId('published').replaceChildren(...data.states.filter(state => state.published).map(state => el('span', { textContent: state.uf + ': ' + state.published + ' no ar' })))
-  table('review', ['Foto', 'UF', '@', 'Nome no CPF', '18+', 'Termo', 'Contato', 'Ações'], data.review.map(row => [
-    img(row.photo), row.state.toUpperCase(), '@' + row.instagram, row.cpf_name || '', row.adult ? 'sim' : 'NÃO',
-    (row.terms_version || '—') + ' · ' + date(row.terms_accepted_at), (row.email || '') + ' ' + (row.phone || ''),
-    el('div', { className: 'actions' }, button('Aprovar', 'profile', row.id, 'approve'), button('Recusar', 'profile', row.id, 'reject', 'danger'))
-  ]))
+  byId('reviewHint').hidden = !data.manualCpf
+  table('review', ['Foto', 'UF', '@', data.manualCpf ? 'Conferir CPF e idade' : 'Nome no CPF', 'Termo', 'Contato', 'Ações'], data.review.map(row => {
+    const check = el('input', { type: 'checkbox' })
+    const actions = data.manualCpf
+      ? el('div', { className: 'actions col' },
+        el('label', { className: 'confirm' }, check, ' CPF, nome e idade conferidos'),
+        button('Aprovar', 'profile', row.id, 'approve', '', () => ({ conferido: check.checked })),
+        button('Recusar — CPF/idade não conferem', 'profile', row.id, 'reject', 'danger'))
+      : el('div', { className: 'actions' }, button('Aprovar', 'profile', row.id, 'approve'), button('Recusar', 'profile', row.id, 'reject', 'danger'))
+    return [
+      img(row.photo), row.state.toUpperCase(),
+      el('a', { href: 'https://www.instagram.com/' + encodeURIComponent(row.instagram) + '/', target: '_blank', rel: 'noopener', textContent: '@' + row.instagram }),
+      identityCell(row, data.manualCpf),
+      (row.terms_version || '—') + ' · ' + date(row.terms_accepted_at), (row.email || '') + ' ' + (row.phone || ''),
+      actions
+    ]
+  }))
   table('photoUpdates', ['Atual', 'Nova', 'UF', '@', 'Ações'], data.photoUpdates.map(row => [
     img(row.photo), img(row.pending), row.state.toUpperCase(), '@' + row.instagram,
     el('div', { className: 'actions' }, button('Aprovar foto', 'profile', row.id, 'approve-photo'), button('Recusar', 'profile', row.id, 'reject-photo', 'danger'))
@@ -118,7 +146,8 @@ async function load() {
     row.prize_paid ? 'sim' : button('Marcar pago', 'prize', row.state + ':' + row.day, 'paid', 'ghost')
   ]))
   table('publishedList', ['Foto', 'UF', '@', 'Pontos', 'V/D', 'Impulso', 'Ações'], data.published.map(row => [
-    img(row.photo), row.state.toUpperCase(), '@' + row.instagram + (row.is_seed ? ' (exemplo)' : '') + (row.currentTerms ? '' : ' · termo antigo'),
+    img(row.photo), row.state.toUpperCase(), el('div', {}, '@' + row.instagram + (row.is_seed ? ' (exemplo)' : '') + (row.currentTerms ? '' : ' · termo antigo'),
+      row.cpf_checked_at ? el('br') : null, row.cpf_checked_at ? el('small', { textContent: 'CPF conferido em ' + date(row.cpf_checked_at) }) : null),
     String(row.rating), row.wins + '/' + row.losses, String(row.boost_remaining),
     button('Despublicar', 'profile', row.id, 'unpublish', 'danger')
   ]))

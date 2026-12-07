@@ -28,11 +28,15 @@ export async function countEligible(ctx, state) {
     { state, terms: ctx.config.terms.version })).n
 }
 
-/** Statements que retiram o perfil: sai de duelos/ranking e as fotos são apagadas. */
+/**
+ * Statements que retiram o perfil: sai de duelos/ranking e as fotos são apagadas.
+ * Minimização: o CPF cifrado (conferência manual), o nome declarado e a data de nascimento são apagados;
+ * fica só o HMAC do CPF (impede reuso do mesmo CPF por outro perfil enquanto o status bloquear).
+ */
 export function withdrawStatements(ctx, profileId, status = 'withdrawn') {
   return [
     q(`UPDATE profiles SET status = ?, withdrawn_at = ?, photo_id = NULL, pending_photo_id = NULL,
-      boost_remaining = 0 WHERE id = ?`, [status, ctx.now(), profileId]),
+      boost_remaining = 0, cpf_enc = NULL, cpf_name = NULL, birth_date = NULL WHERE id = ?`, [status, ctx.now(), profileId]),
     q('DELETE FROM photos WHERE profile_id = ?', [profileId]),
     q('DELETE FROM duels WHERE winner IS NULL AND (a = ? OR b = ?)', [profileId, profileId])
   ]

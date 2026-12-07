@@ -20,7 +20,7 @@ section[hidden],[hidden]{display:none!important}
 p{margin:.5rem 0;line-height:1.4}small{color:#76526f}
 form{display:grid;gap:.8rem;margin-top:.6rem}
 label{display:grid;gap:.35rem;font-weight:700}
-input[type=text],input[type=email],input[type=tel]{font:inherit;width:100%;min-height:48px;padding:.6rem .8rem;border:1px solid #bd86b5;border-radius:14px;background:#fff;color:inherit}
+input[type=text],input[type=email],input[type=tel],input[type=date]{font:inherit;width:100%;min-height:48px;padding:.6rem .8rem;border:1px solid #bd86b5;border-radius:14px;background:#fff;color:inherit}
 .code{font-size:1.6rem;letter-spacing:.35em;text-align:center;font-variant-numeric:tabular-nums}
 .check{display:flex;gap:.6rem;align-items:flex-start;font-weight:600}.check input{width:22px;height:22px;margin:0;flex:none}
 button{font:inherit;min-height:48px;border:0;border-radius:30px;background:#662452;color:#fff;font-weight:800;padding:.7rem 1rem;cursor:pointer}
@@ -98,9 +98,14 @@ summary{font-weight:800;cursor:pointer}
 <section data-step="cpf" hidden>
 <h2>Seu CPF</h2>
 <p id="cpf-testing-note" hidden><strong>CPF simulado.</strong> Use o CPF de teste 529.982.247-25. Dados reais não conferem neste sandbox.</p>
-<p>Informe seu CPF para conferir o nome cadastrado e verificar se você tem 18 anos ou mais.</p>
+<p data-cpf-mode="provider">Informe seu CPF para conferir o nome cadastrado e verificar se você tem 18 anos ou mais.</p>
+<p data-cpf-mode="manual" hidden>Informe seu CPF, nome completo e data de nascimento. A equipe do {{displayName}} vai conferir o CPF e a idade antes de publicar seu perfil. Só participam maiores de 18 anos.</p>
 <form data-action="cpf">
 <label>CPF<input type="text" name="cpf" inputmode="numeric" autocomplete="off" placeholder="000.000.000-00" maxlength="14" required></label>
+<fieldset id="cpf-manual" hidden disabled style="display:grid;gap:.8rem;padding:0;margin:0;border:0;min-inline-size:0">
+<label>Nome completo (como está no CPF)<input type="text" name="nome" autocomplete="name" maxlength="120" required></label>
+<label>Data de nascimento<input type="date" name="nascimento" autocomplete="bday" min="1900-01-01" required></label>
+</fieldset>
 <button>Confirmar</button>
 </form>
 <p><small data-field="cpfTries"></small></p>
@@ -202,7 +207,10 @@ function show(step) {
 }
 
 function render(next) {
-  document.getElementById('cpf-testing-note').hidden = !next.simulatedCpf
+  document.getElementById('cpf-testing-note').hidden = !next.simulatedCpf || next.manualCpf
+  const manualFields = document.getElementById('cpf-manual')
+  manualFields.hidden = manualFields.disabled = !next.manualCpf
+  for (const text of document.querySelectorAll('[data-cpf-mode]')) text.hidden = (text.dataset.cpfMode === 'manual') !== Boolean(next.manualCpf)
   state = next
   const consent = document.getElementById('signup-consent')
   consent.hidden = consent.disabled = !next.needsConsent

@@ -6,6 +6,9 @@
  * "stub" -> [STUB DEV] só reconhece CPFs de teste (abaixo). Nada é consultado de verdade.
  * "http" -> provedor real (ex.: Serpro Datavalid, BigDataCorp, idwall). Configure IDENTITY_URL e
  *           IDENTITY_TOKEN e ajuste o mapeamento da resposta em mapResponse().
+ * "manual" -> sem provedor: a pessoa declara CPF, nome completo e data de nascimento; o CPF fica cifrado
+ *           (AES-256-GCM) até o admin conferir por fora e aprovar no painel. Depois só fica o HMAC.
+ *           Não há consulta automática: lookup() não é usado (ver etapa 'cpf' em src/angel.js).
  */
 export const TEST_CPFS = {
   '52998224725': { name: 'MARIA DE TESTE DA SILVA', birthDate: '1996-04-12' },   // adulta
@@ -44,11 +47,25 @@ export function httpIdentity(env) {
   }
 }
 
+// Rótulo da chave AES-256-GCM do CPF no modo manual (distinto do HMAC 'cpf:'). Ver encryptText em src/util.js.
+export const CPF_ENC_LABEL = 'cpf-enc:v1'
+
+export function manualIdentity() {
+  return {
+    name: 'manual',
+    simulated: false,
+    manual: true,
+    async lookup() { throw new Error('IDENTITY_PROVIDER=manual não consulta provedor.') }
+  }
+}
+
 export function createIdentity(config) {
   if (config.identityProvider === 'http') return httpIdentity(config.env)
+  // Conferência manual pelo admin é um processo real e intencional: permitido em produção aberta.
+  if (config.identityProvider === 'manual') return manualIdentity()
   // O stub aceita um CPF de teste público: nunca em produção aberta (qualquer pessoa passaria na checagem de 18+).
   if (config.production && !config.sitePassword) {
-    throw new Error('CPF stub não é permitido em produção aberta. Configure IDENTITY_PROVIDER=http (ou SITE_PASSWORD para pré-lançamento fechado).')
+    throw new Error('CPF stub não é permitido em produção aberta. Configure IDENTITY_PROVIDER=http ou manual (ou SITE_PASSWORD para pré-lançamento fechado).')
   }
   return stubIdentity()
 }
@@ -69,4 +86,17 @@ export function ageOn(birthDate, today) {
   const [by, bm, bd] = birthDate.split('-').map(Number)
   const [ty, tm, td] = today.split('-').map(Number)
   return ty - by - (tm < bm || (tm === bm && td < bd) ? 1 : 0)
+}
+
+export const formatCpf = cpf => String(cpf).replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/, '$1.$2.$3-$4')
+
+/** Data 'YYYY-MM-DD' válida no calendário (rejeita 2001-02-30). */
+export function validDate(value) {
+  const text = String(value || '').trim()
+  const match = text.match(/^(\d{4})-(\d{2})-(\d{2})$/)
+  if (!match) return null
+  const [year, month, day] = match.slice(1).map(Number)
+  const date = new Date(Date.UTC(year, month - 1, day))
+  if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day) return null
+  return text
 }

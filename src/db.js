@@ -35,6 +35,7 @@ CREATE TABLE IF NOT EXISTS profiles (
   phone TEXT,
   phone_verified INTEGER NOT NULL DEFAULT 0,
   cpf_hmac TEXT,
+  -- cpf_enc / cpf_checked_at: criadas pelas MIGRATIONS abaixo (bancos já existentes no Turso)
   cpf_name TEXT,
   birth_date TEXT,
   adult INTEGER NOT NULL DEFAULT 0,
@@ -198,6 +199,27 @@ CREATE TABLE IF NOT EXISTS removal_requests (
 );
 `
 
+// Migrações aditivas, idempotentes, rodadas a cada início. Só ADD COLUMN (nunca apaga nada).
+const MIGRATIONS = [
+  // IDENTITY_PROVIDER=manual: CPF cifrado (AES-256-GCM) até o admin conferir; apagado na aprovação/recusa/retirada.
+  ['profiles', 'cpf_enc', 'TEXT'],
+  // quando o admin marcou "CPF, nome e idade conferidos"
+  ['profiles', 'cpf_checked_at', 'INTEGER']
+]
+
+async function migrate(client) {
+  for (const [table, column, type] of MIGRATIONS) {
+    const columns = (await client.execute(`PRAGMA table_info(${table})`)).rows.map(row => row.name)
+    if (columns.includes(column)) continue
+    try {
+      await client.execute(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`)
+    } catch (error) {
+      // outra instância pode ter criado a coluna entre a checagem e o ALTER
+      if (!/duplicate column/i.test(String(error?.message))) throw error
+    }
+  }
+}
+
 /** Converte uma linha do libSQL em objeto simples; BLOB (ArrayBuffer) vira Buffer. */
 function toObject(columns, row) {
   const out = {}
@@ -246,6 +268,7 @@ export async function openDatabase({ url, authToken } = {}) {
   const client = createClient({ url, authToken: authToken || undefined })
   if (local) await client.executeMultiple('PRAGMA journal_mode = WAL; PRAGMA busy_timeout = 5000;')
   await client.executeMultiple(schema)
+  await migrate(client)
 
   const execute = async (sql, args) => shape(await client.execute({ sql, args: cleanArgs(args) }))
   return {

@@ -352,3 +352,147 @@ test('SMS desligado: e-mail confirmado vai direto para o CPF', async () => {
     assert.equal(off.messaging.outbox.filter(m => m.channel === 'sms').length, 0)
   } finally { await off.close() }
 })
+
+// ---------------- CPF manual (IDENTITY_PROVIDER=manual) ----------------
+
+test('CPF manual: adulta vai direto ao termo, CPF cifrado; admin confere, aprova com checkbox e o CPF é apagado; recusa apaga dados', async () => {
+  const manual = await startApp({ env: { SMS_ENABLED: '0', IDENTITY_PROVIDER: 'manual' }, seedStates: [] })
+  try {
+    const cpfStep = async (instagram) => {
+      const browser = manual.client()
+      let r = await browser.post('/mg/api/verificacao', { json: { action: 'inicio', instagram, email: instagram + '@example.com', privacidade: true } })
+      r = await browser.post('/mg/api/verificacao', { json: { action: 'email-codigo', code: lastCode(manual.messaging, 'email') } })
+      assert.equal(r.data.step, 'cpf')
+      assert.equal(r.data.manualCpf, true)
+      assert.equal(r.data.simulatedCpf, false, 'sem nota de CPF simulado')
+      return browser
+    }
+    const finish = async browser => {
+      let r = await browser.post('/mg/api/verificacao', { json: { action: 'termo', aceito: true, versao: manual.ctx.config.terms.version } })
+      assert.equal(r.data.step, 'foto')
+      r = await browser.post('/mg/api/verificacao/foto', { body: PNG, headers: { 'content-type': 'image/png' } })
+      assert.equal(r.data.step, 'em-revisao')
+    }
+
+    const page = await manual.client().get('/mg/modelo/verificar')
+    assert.match(page.data, /name="nascimento"/)
+    assert.match(page.data, /vai conferir o CPF e a idade antes de publicar/)
+
+    // adulta
+    const adult = await cpfStep('adulta.manual')
+    let r = await adult.post('/mg/api/verificacao', { json: { action: 'cpf', cpf: '529.982.247-25', nome: 'Maria', nascimento: '1990-05-10' } })
+    assert.equal(r.status, 400, 'nome completo obrigatório')
+    r = await adult.post('/mg/api/verificacao', { json: { action: 'cpf', cpf: '529.982.247-25', nome: 'Maria da Silva', nascimento: '1990-02-30' } })
+    assert.equal(r.status, 400, 'data inválida')
+    r = await adult.post('/mg/api/verificacao', { json: { action: 'cpf', cpf: '529.982.247-25', nome: '  Maria   da Silva ', nascimento: '1990-05-10' } })
+    assert.equal(r.data.step, 'termo', 'sem etapa cpf-confirmar')
+    let row = await manual.ctx.db.get("SELECT * FROM profiles WHERE instagram = 'adulta.manual'")
+    assert.equal(row.adult, 1)
+    assert.equal(row.cpf_name, 'Maria da Silva')
+    assert.equal(row.birth_date, '1990-05-10')
+    assert.ok(row.cpf_hmac)
+    assert.match(row.cpf_enc, /^v1:/)
+    assert.ok(!row.cpf_enc.includes('52998224725'), 'CPF não fica em claro')
+    assert.equal(row.cpf_tries, 3, 'erros de nome/data não gastam tentativa')
+    await finish(adult)
+
+    // CPF repetido no mesmo estado
+    const dup = await cpfStep('duplicada.manual')
+    r = await dup.post('/mg/api/verificacao', { json: { action: 'cpf', cpf: '52998224725', nome: 'Outra Pessoa', nascimento: '1991-01-01' } })
+    assert.equal(r.status, 409)
+    // CPF inválido gasta tentativa
+    r = await dup.post('/mg/api/verificacao', { json: { action: 'cpf', cpf: '123.456.789-00', nome: 'Outra Pessoa', nascimento: '1991-01-01' } })
+    assert.equal(r.status, 400)
+    assert.equal((await manual.ctx.db.get("SELECT cpf_tries FROM profiles WHERE instagram = 'duplicada.manual'")).cpf_tries, 2)
+
+    // menor pela data declarada: faz 18 amanhã (data local de MG)
+    const minor = await cpfStep('menor.manual')
+    r = await minor.post('/mg/api/verificacao', { json: { action: 'cpf', cpf: '111.444.777-35', nome: 'Julia Menor', nascimento: '2008-12-02' } })
+    assert.equal(r.data.step, 'menor')
+    row = await manual.ctx.db.get("SELECT * FROM profiles WHERE instagram = 'menor.manual'")
+    assert.equal(row.status, 'minor')
+    assert.equal(row.adult, 0)
+    assert.equal(row.cpf_name, null)
+    assert.equal(row.birth_date, null)
+    assert.equal(row.cpf_enc, null)
+
+    // segunda adulta, que será recusada
+    const other = await cpfStep('recusada.manual')
+    r = await other.post('/mg/api/verificacao', { json: { action: 'cpf', cpf: '935.411.347-80', nome: 'Ana Recusada', nascimento: '2000-01-01' } })
+    assert.equal(r.data.step, 'termo')
+    await finish(other)
+
+    // admin
+    const admin = manual.client()
+    await admin.post('/api/admin/login', { json: { password: 'senha-admin-de-teste' } })
+    const overview = (await admin.get('/api/admin/overview?state=mg')).data
+    assert.equal(overview.manualCpf, true)
+    const review = overview.review.find(item => item.instagram === 'adulta.manual')
+    assert.equal(review.cpf, '529.982.247-25', 'CPF decifrado e formatado para o admin')
+    assert.equal(review.cpf_name, 'Maria da Silva')
+    assert.equal(review.birth_date, '1990-05-10')
+    assert.equal(review.age, 36)
+    assert.ok(!('cpf_enc' in review), 'texto cifrado não vai para o navegador')
+
+    const id = (await manual.ctx.db.get("SELECT id FROM profiles WHERE instagram = 'adulta.manual'")).id
+    r = await admin.post('/api/admin/action', { json: { kind: 'profile', id, action: 'approve' } })
+    assert.equal(r.status, 400, 'sem o checkbox não aprova')
+    assert.equal((await manual.ctx.db.get('SELECT status FROM profiles WHERE id = ?', [id])).status, 'review')
+    r = await admin.post('/api/admin/action', { json: { kind: 'profile', id, action: 'approve', conferido: true } })
+    assert.equal(r.status, 200)
+    row = await manual.ctx.db.get('SELECT * FROM profiles WHERE id = ?', [id])
+    assert.equal(row.status, 'approved')
+    assert.equal(row.cpf_enc, null, 'CPF cifrado apagado após aprovar')
+    assert.ok(row.cpf_hmac, 'fica só o HMAC')
+    assert.equal(row.cpf_checked_at, manual.clock.t)
+    const published = (await admin.get('/api/admin/overview?state=mg')).data.published.find(item => item.id === id)
+    assert.equal(published.cpf_checked_at, manual.clock.t)
+
+    const rejectId = (await manual.ctx.db.get("SELECT id FROM profiles WHERE instagram = 'recusada.manual'")).id
+    r = await admin.post('/api/admin/action', { json: { kind: 'profile', id: rejectId, action: 'reject' } })
+    assert.equal(r.status, 200)
+    row = await manual.ctx.db.get('SELECT * FROM profiles WHERE id = ?', [rejectId])
+    assert.equal(row.status, 'rejected')
+    assert.equal(row.cpf_enc, null)
+    assert.equal(row.cpf_name, null)
+    assert.equal(row.birth_date, null)
+    assert.equal(row.photo_id, null)
+    assert.equal((await other.get('/mg/api/verificacao')).data.step, 'recusado')
+  } finally { await manual.close() }
+})
+
+test('CPF: modo manual é permitido em produção aberta; stub continua proibido; migração é idempotente', async () => {
+  const { createIdentity } = await import('../src/adapters/identity.js')
+  const base = { production: true, sitePassword: '', env: {} }
+  assert.equal(createIdentity({ ...base, identityProvider: 'manual' }).name, 'manual')
+  assert.throws(() => createIdentity({ ...base, identityProvider: 'stub' }), /não é permitido/)
+  assert.equal(createIdentity({ ...base, sitePassword: 'x', identityProvider: 'stub' }).name, 'stub')
+
+  const { openDatabase } = await import('../src/db.js')
+  const { mkdtempSync, rmSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const path = await import('node:path')
+  const dir = mkdtempSync(path.join(tmpdir(), 'fashion-mig-'))
+  try {
+    const url = 'file:' + path.join(dir, 'm.db')
+    // simula o banco de produção antigo: tabela profiles sem as colunas novas
+    const fresh = await openDatabase({ url })
+    await fresh.run('ALTER TABLE profiles DROP COLUMN cpf_enc')
+    await fresh.run('ALTER TABLE profiles DROP COLUMN cpf_checked_at')
+    assert.ok(!(await fresh.all('PRAGMA table_info(profiles)')).some(c => c.name === 'cpf_enc'))
+    fresh.close()
+    for (let i = 0; i < 2; i++) {
+      const db = await openDatabase({ url })
+      const columns = (await db.all('PRAGMA table_info(profiles)')).map(c => c.name)
+      assert.ok(columns.includes('cpf_enc') && columns.includes('cpf_checked_at'))
+      db.close()
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }) }
+
+  const { encryptText, decryptText } = await import('../src/util.js')
+  const a = encryptText('s', 'cpf-enc:v1', '52998224725', 'p1')
+  assert.notEqual(a, encryptText('s', 'cpf-enc:v1', '52998224725', 'p1'), 'IV aleatório')
+  assert.equal(decryptText('s', 'cpf-enc:v1', a, 'p1'), '52998224725')
+  assert.equal(decryptText('s', 'cpf-enc:v1', a, 'p2'), null, 'ligado ao perfil')
+  assert.equal(decryptText('outro', 'cpf-enc:v1', a, 'p1'), null)
+})

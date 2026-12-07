@@ -28,7 +28,9 @@ services:
       - key: TRUST_PROXY
         value: "2"
       # Pré-lançamento fechado: com SITE_PASSWORD definido o site pede senha e os stubs abaixo são permitidos.
-      # Para abrir ao público: apague SITE_PASSWORD e, no painel, PAYMENT_PROVIDER=mercadopago, MESSAGING_PROVIDER=http, IDENTITY_PROVIDER=http.
+      # Para abrir ao público: apague SITE_PASSWORD e, no painel, PAYMENT_PROVIDER=mercadopago, MESSAGING_PROVIDER=http,
+      # IDENTITY_PROVIDER=manual (CPF/nome/nascimento declarados e conferidos por você no /admin antes de aprovar)
+      # ou IDENTITY_PROVIDER=http (provedor de CPF pago). "manual" é permitido sem SITE_PASSWORD; "stub" não.
       - key: SITE_PASSWORD
         sync: false
       - key: PAYMENT_PROVIDER         # definido no painel (Environment)
@@ -51,9 +53,9 @@ services:
         sync: false
       - key: TWILIO_FROM
         sync: false
-      - key: IDENTITY_PROVIDER         # definido no painel (Environment)
+      - key: IDENTITY_PROVIDER         # definido no painel (Environment): manual | http | stub (só com SITE_PASSWORD)
         sync: false
-      - key: IDENTITY_URL
+      - key: IDENTITY_URL             # só para IDENTITY_PROVIDER=http
         sync: false
       - key: IDENTITY_TOKEN
         sync: false

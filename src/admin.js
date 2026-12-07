@@ -1,4 +1,6 @@
-import { HttpError, safeEqual } from './util.js'
+import { HttpError, safeEqual, decryptText } from './util.js'
+import { formatCpf, ageOn, CPF_ENC_LABEL } from './adapters/identity.js'
+import { localDay } from './time.js'
 import { ensureSession, setCookie } from './sessions.js'
 import { withdrawProfile, ELIGIBLE } from './profiles.js'
 import { settle } from './game.js'
@@ -33,11 +35,11 @@ export async function overview(ctx, stateFilter) {
   // todas as listas numa ida só ao banco
   const [counts, review, photoUpdates, published, nominations, removals, prizes, purchases] = (await db.batch([
     q(`SELECT p.state, COUNT(*) AS n FROM profiles p WHERE ${ELIGIBLE} GROUP BY p.state`, { terms: ctx.config.terms.version }),
-    q(`SELECT id, state, instagram, email, phone, cpf_name, adult, terms_version, terms_accepted_at, pending_photo_id, created_at
+    q(`SELECT id, state, instagram, email, phone, cpf_name, cpf_enc, birth_date, adult, terms_version, terms_accepted_at, pending_photo_id, created_at
       FROM profiles WHERE status = 'review'${clause('state')} ORDER BY created_at`, params),
     q(`SELECT id, state, instagram, photo_id, pending_photo_id FROM profiles
       WHERE status = 'approved' AND pending_photo_id IS NOT NULL${clause('state')}`, params),
-    q(`SELECT id, state, instagram, photo_id, rating, wins, losses, boost_remaining, is_seed, terms_version FROM profiles
+    q(`SELECT id, state, instagram, photo_id, rating, wins, losses, boost_remaining, is_seed, terms_version, cpf_checked_at FROM profiles
       WHERE status = 'approved'${clause('state')} ORDER BY state, rating DESC LIMIT 300`, params),
     q(`SELECT n.id, n.state, n.instagram, n.status, n.created_at, COUNT(*) OVER (PARTITION BY n.state, n.instagram) AS times
       FROM nominations n WHERE n.status IN ('new', 'invited')${clause('n.state')} ORDER BY n.created_at DESC LIMIT 200`, params),
@@ -48,10 +50,22 @@ export async function overview(ctx, stateFilter) {
       JOIN accounts a ON a.id = pu.account_id WHERE 1 = 1${clause('pu.state')} ORDER BY pu.created_at DESC LIMIT 50`, params)
   ], 'read')).map(result => result.rows)
   const publishedBy = new Map(counts.map(row => [row.state, row.n]))
+  // Conferência manual: o admin vê o CPF completo (decifrado só aqui, atrás do login) para checar por fora.
+  const identityCheck = ({ cpf_enc, ...row }) => {
+    const cpf = decryptText(ctx.config.secret, CPF_ENC_LABEL, cpf_enc, row.id)
+    const timezone = ctx.config.bySlug.get(row.state)?.timezone || 'America/Sao_Paulo'
+    return {
+      ...row,
+      cpf: cpf ? formatCpf(cpf) : null,
+      age: row.birth_date ? ageOn(row.birth_date, localDay(ctx.now(), timezone)) : null
+    }
+  }
   return {
     termsVersion: ctx.config.terms.version,
+    identityProvider: ctx.identity.name,
+    manualCpf: Boolean(ctx.identity.manual),
     states: ctx.config.states.map(state => ({ slug: state.slug, uf: state.uf, displayName: state.displayName, published: publishedBy.get(state.slug) || 0 })),
-    review: review.map(row => ({ ...row, email: mask(row.email), phone: mask(row.phone), photo: media(row.pending_photo_id) })),
+    review: review.map(identityCheck).map(row => ({ ...row, email: mask(row.email), phone: mask(row.phone), photo: media(row.pending_photo_id) })),
     photoUpdates: photoUpdates.map(row => ({ ...row, photo: media(row.photo_id), pending: media(row.pending_photo_id) })),
     published: published.map(row => ({ ...row, rating: Math.round(row.rating), photo: media(row.photo_id), currentTerms: row.terms_version === ctx.config.terms.version })),
     nominations,
@@ -74,12 +88,18 @@ export async function adminAction(ctx, body) {
       if (!profile.adult || profile.terms_version !== ctx.config.terms.version) throw new HttpError(409, 'Falta verificação 18+ ou aceite do termo atual.')
       const photo = profile.pending_photo_id || profile.photo_id
       if (!photo) throw new HttpError(409, 'Perfil sem foto.')
-      // status = 'review' na condição: se a pessoa retirou o perfil nesse meio-tempo, não publica
+      // Conferência manual de CPF: o admin precisa declarar que conferiu CPF, nome e idade por fora.
+      const checked = [true, 'true', 'on', '1'].includes(body.conferido)
+      if (ctx.identity.manual && !checked) throw new HttpError(400, 'Marque "CPF, nome e idade conferidos" antes de aprovar.')
+      // status = 'review' na condição: se a pessoa retirou o perfil nesse meio-tempo, não publica.
+      // Aprovado: o CPF cifrado é apagado (minimização); fica só o HMAC.
       await db.batch([
-        q("UPDATE profiles SET status = 'approved', photo_id = ?, pending_photo_id = NULL, reviewed_at = ? WHERE id = ? AND status = 'review'", [photo, ctx.now(), profile.id]),
+        q(`UPDATE profiles SET status = 'approved', photo_id = ?, pending_photo_id = NULL, reviewed_at = ?, cpf_enc = NULL,
+          cpf_checked_at = ? WHERE id = ? AND status = 'review'`, [photo, ctx.now(), checked ? ctx.now() : null, profile.id]),
         q("UPDATE nominations SET status = 'joined' WHERE state = ? AND instagram = ?", [profile.state, profile.instagram])
       ], 'write')
     } else if (action === 'reject') {
+      // apaga fotos, CPF cifrado, nome e data de nascimento (withdrawStatements); fica só o HMAC do CPF
       await withdrawProfile(ctx, profile.id, 'rejected')
     } else if (action === 'unpublish') {
       await withdrawProfile(ctx, profile.id, 'withdrawn')

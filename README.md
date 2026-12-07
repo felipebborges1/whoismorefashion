@@ -74,7 +74,7 @@ Um perfil **só aparece** em duelos, ranking, finais e no endereço público da 
 - **Retirada imediata**: “Retirar meu perfil” (ou “Despublicar” no admin) tira dos duelos/ranking na hora e apaga as fotos.
 - **Mudou o termo?** Troque `version` em `config/terms.json`: todo mundo com versão antiga sai dos duelos até aceitar de novo (tela “O termo mudou”).
 - Troca de foto pela Angel’s Area entra em revisão; a foto antiga continua no ar até a aprovação.
-- CPF é guardado só como HMAC (com `APP_SECRET`); menores têm nome e data de nascimento descartados.
+- CPF é guardado só como HMAC (com `APP_SECRET`); no modo `manual`, fica cifrado até a conferência no admin e depois é apagado. Menores têm nome e data de nascimento descartados.
 - O texto do termo é um **rascunho** — revisar juridicamente antes de publicar.
 
 ## Integrações (adaptadores com stub de desenvolvimento)
@@ -83,15 +83,35 @@ Um perfil **só aparece** em duelos, ranking, finais e no endereço público da 
 |---|---|---|---|
 | Pagamento | `PAYMENT_PROVIDER=stub` → `/pagamento/simulado` **aprova na hora**. Bloqueado com `NODE_ENV=production`. | `mercadopago`: Checkout Pro (Pix/cartão), webhook em `/api/webhooks/mercadopago` com verificação de assinatura (`MP_WEBHOOK_SECRET`) e reconsulta do pagamento na API. | `src/adapters/payment.js` |
 | E-mail / SMS | `MESSAGING_PROVIDER=console` → código aparece no log do servidor. | `http`: Resend (e-mail) + Twilio (SMS). Troque por Zenvia/SES se preferir. | `src/adapters/messaging.js` |
-| CPF / idade | `IDENTITY_PROVIDER=stub` → só CPFs de teste: **529.982.247-25** (adulta) e **111.444.777-35** (menor). | `http`: provedor real (Serpro Datavalid, BigDataCorp, idwall…). Ajuste `mapResponse()` ao formato do provedor. | `src/adapters/identity.js` |
+| CPF / idade | `IDENTITY_PROVIDER=stub` → só CPFs de teste: **529.982.247-25** (adulta) e **111.444.777-35** (menor). | `manual` (atual): conferência pelo admin, ver abaixo. `http`: provedor real (Serpro Datavalid, BigDataCorp, idwall…) — ajuste `mapResponse()`. | `src/adapters/identity.js` |
 | Medição | Banner pede consentimento; sem aceite nada é carregado. | `GTM_ID` (Clarity via GTM). | `public/static/app.mjs` |
+
+### CPF conferido à mão (`IDENTITY_PROVIDER=manual`)
+
+Sem provedor de CPF pago. Na etapa “Seu CPF” a pessoa informa **CPF, nome completo e data de nascimento**:
+
+- o CPF precisa ter dígitos válidos e não pode estar em outro perfil da mesma UF (3 tentativas, como antes);
+- a idade é calculada pela data declarada, no fuso da UF: **menor de 18 → bloqueada** (nome e data descartados);
+- 18+ → vai direto ao termo (não há a tela “É você?”). O CPF fica **cifrado** (AES-256-GCM, chave derivada de
+  `APP_SECRET`, coluna `cpf_enc`) só até a conferência.
+
+No `/admin`, em **Cadastros em revisão**, aparecem CPF completo, nome, nascimento e idade. Confira por fora
+(ex.: situação cadastral no site da Receita) e:
+
+- **Aprovar** exige marcar “CPF, nome e idade conferidos” (o servidor recusa sem isso) e grava `cpf_checked_at`;
+- **Recusar — CPF/idade não conferem** retira o perfil e apaga fotos, nome e data de nascimento.
+
+Em ambos os casos (e na retirada) o CPF cifrado é apagado; fica só o HMAC. Em “Perfis publicados” aparece
+“CPF conferido em <data>”. As colunas novas são criadas sozinhas na inicialização (migração `ADD COLUMN`).
+Funciona em produção aberta (sem `SITE_PASSWORD`). Não troque `APP_SECRET` com cadastros em revisão: os CPFs
+cifrados ficariam ilegíveis.
 
 ## Variáveis de ambiente
 
 Veja `.env.example` (todas comentadas). As essenciais em produção:
 `NODE_ENV=production`, `APP_SECRET`, `ADMIN_PASSWORD`, `DATABASE_URL` + `DATABASE_AUTH_TOKEN` (Turso), `BASE_DOMAIN`,
 `PUBLIC_SCHEME=https`, `PAYMENT_PROVIDER=mercadopago` + `MP_ACCESS_TOKEN` + `MP_WEBHOOK_SECRET`,
-`MESSAGING_PROVIDER=http` + chaves, `IDENTITY_PROVIDER=http` + chaves, `CONTACT_EMAIL`, `GTM_ID`.
+`MESSAGING_PROVIDER=http` + chaves, `IDENTITY_PROVIDER=manual` (ou `http` + chaves), `CONTACT_EMAIL`, `GTM_ID`.
 
 ## Banco no Turso (grátis)
 
