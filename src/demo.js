@@ -1,11 +1,19 @@
 // Perfis de DEMONSTRAÇÃO (is_seed = 1): para uma UF nova não parecer vazia enquanto as fundadoras reais se cadastram.
-// Imagens 100% geradas por código (manequim geométrico, sem pessoa real) com as marcas "DEMONSTRAÇÃO" e
-// "FOTO ILUSTRATIVA". Regras (ver profiles.js → REAL / demoActive e game.js → createPair):
+// Imagens geradas (fotos de IA em assets/demo, ou manequim em SVG), sem pessoa real, sempre com a marca "DEMONSTRAÇÃO". Regras (ver profiles.js → REAL / demoActive e game.js → createPair):
 //  - só aparecem nos DUELOS e só enquanto a UF tem menos de DEMO_MIN_REAL perfis reais elegíveis;
 //  - havendo ao menos um perfil real, todo par tem um real; votos contra demonstração não mexem em nota/vitórias;
 //  - nunca entram em ranking, contagens, finais, campeãs, prêmios, impulsos nem "quem venceu você".
 import { id, HttpError } from './util.js'
 import { placeholderSvg } from './assets.js'
+import { readFileSync, readdirSync } from 'node:fs'
+import path from 'node:path'
+import { ROOT } from './config.js'
+
+// Fotos de demonstração (geradas por IA, sem pessoa real), já carimbadas com "DEMONSTRAÇÃO" e
+// "Imagem gerada por IA · não é uma pessoa real" na própria imagem (assets/demo/*.jpg). Sem arquivos: volta ao SVG.
+const DEMO_DIR = path.join(ROOT, 'assets', 'demo')
+let demoPhotos = []
+try { demoPhotos = readdirSync(DEMO_DIR).filter(file => /\.jpe?g$/i.test(file)).sort().map(file => readFileSync(path.join(DEMO_DIR, file))) } catch {}
 import { q } from './db.js'
 
 export const DEMO_DEFAULT = 8
@@ -34,8 +42,11 @@ export async function profileStatements(ctx, slug, amount, { real = false } = {}
       VALUES (?, ?, ?, ?, 1, NULL, 1, 1, ?, ?, ?, 'approved', 'pronto', ?, ?, ?, ?, ?, ?, ?)`,
     [profileId, slug, instagram, `${instagram}@example.invalid`, now, config.terms.version, now, 1000 + (wins - losses) / 4, wins, losses,
       real ? 0 : 1, now - index * 1000, now, photoId]))
+    const photo = !real && demoPhotos.length
+      ? { mime: 'image/jpeg', data: demoPhotos[(index - 1) % demoPhotos.length] }
+      : { mime: 'image/svg+xml', data: Buffer.from(placeholderSvg(instagram, '@' + instagram)) }
     statements.push(q('INSERT INTO photos (id, profile_id, mime, data, created_at) VALUES (?, ?, ?, ?, ?)',
-      [photoId, profileId, 'image/svg+xml', Buffer.from(placeholderSvg(instagram, '@' + instagram)), now]))
+      [photoId, profileId, photo.mime, photo.data, now]))
     ids.push(profileId)
   }
   return { statements, ids }

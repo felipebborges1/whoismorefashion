@@ -65,7 +65,12 @@ test('demo: admin cria até N (sem passar do limite), exige login e lista separa
   const photo = await env.ctx.db.get("SELECT photo_id FROM profiles WHERE state = 'ba' AND is_seed = 1 LIMIT 1")
   const media = await env.client().get('/media/' + photo.photo_id)
   assert.equal(media.status, 200)
-  assert.match(media.raw.toString(), /DEMONSTRAÇÃO/)
+  // fotos de IA em assets/demo já vêm carimbadas (DEMONSTRAÇÃO + "não é uma pessoa real"); sem elas, SVG com a marca
+  if (media.headers['content-type'].startsWith('image/jpeg')) {
+    const { readdirSync, readFileSync } = await import('node:fs')
+    const files = readdirSync(new URL('../assets/demo/', import.meta.url)).filter(file => file.endsWith('.jpg'))
+    assert.ok(files.some(file => readFileSync(new URL('../assets/demo/' + file, import.meta.url)).equals(media.raw)), 'é uma das fotos carimbadas')
+  } else assert.match(media.raw.toString(), /DEMONSTRAÇÃO/)
 })
 
 test('demo: sem perfis reais, demonstração x demonstração; payload marca demo: true', async () => {
