@@ -140,6 +140,19 @@ export async function adminAction(ctx, body) {
     } else throw new HttpError(400, 'Ação inválida.')
   } else if (kind === 'demo') {
     // Perfis de demonstração por UF (body.state). Em produção, este é o ÚNICO jeito de criá-los.
+    // state = 'all': aplica em todas as UFs, uma de cada vez (idempotente: só completa até o total pedido)
+    if (body.state === 'all') {
+      const totals = { created: 0, removed: 0, states: 0 }
+      for (const state of ctx.config.states) {
+        const result = action === 'create' ? await createDemoProfiles(ctx, state.slug, body.count ?? DEMO_DEFAULT)
+          : action === 'remove' ? await removeDemoProfiles(ctx, state.slug) : null
+        if (!result) throw new HttpError(400, 'Ação inválida.')
+        totals.created += result.created || 0
+        totals.removed += result.removed || 0
+        totals.states++
+      }
+      return { ok: true, ...totals }
+    }
     if (action === 'create') return { ok: true, ...(await createDemoProfiles(ctx, body.state, body.count ?? DEMO_DEFAULT)) }
     if (action === 'remove') return { ok: true, ...(await removeDemoProfiles(ctx, body.state)) }
     throw new HttpError(400, 'Ação inválida.')

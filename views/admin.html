@@ -149,7 +149,14 @@ function renderDemo(data) {
   const selected = byId('state').value
   if (selected === 'all') {
     const withDemo = data.states.filter(state => state.demo)
-    host.replaceChildren(el('p', { className: 'empty', textContent: 'Escolha um estado no seletor acima para criar ou remover perfis de demonstração.' }),
+    const amountAll = el('input', { type: 'number', min: '1', max: String(data.demoMax), value: String(data.demoDefault), className: 'boost-amount', title: 'Total desejado por estado' })
+    const createAll = el('button', { type: 'button', textContent: 'Criar em todos os estados (' + data.states.length + ')' })
+    createAll.addEventListener('click', () => { if (confirm('Completar ' + amountAll.value + ' perfis de demonstração em cada um dos ' + data.states.length + ' estados?')) act('demo', '', 'create', createAll, { state: 'all', count: Number(amountAll.value) }) })
+    const removeAll = el('button', { type: 'button', className: 'danger', textContent: 'Remover de todos os estados', disabled: !withDemo.length })
+    removeAll.addEventListener('click', () => { if (confirm('Apagar os perfis de demonstração de TODOS os estados?')) act('demo', '', 'remove', removeAll, { state: 'all' }) })
+    host.replaceChildren(
+      el('div', { className: 'actions' }, el('label', {}, 'Total por estado ', amountAll), createAll, removeAll),
+      el('p', { className: 'empty', textContent: 'Ou escolha um estado no seletor acima para criar ou remover só nele.' }),
       ...withDemo.map(state => el('p', {}, el('span', { className: 'pill', textContent: state.uf }), ' ' + demoStatus(state, data.demoMinReal))))
     return
   }

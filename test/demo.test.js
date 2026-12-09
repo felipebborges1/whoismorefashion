@@ -179,3 +179,23 @@ test('demo: DEMO_MIN_REAL configurável; SEED_ON_START ignorado em produção', 
   assert.equal(loadConfig({ NODE_ENV: 'production', SEED_ON_START: '1' }).seedOnStart, false)
   assert.equal(loadConfig({ SEED_ON_START: '1' }).seedOnStart, true)
 })
+
+test('demonstração em todos os estados: cria até o total em cada UF e remove de todos', async () => {
+  const fresh = await startApp({ seedStates: [] })
+  try {
+    const a = fresh.client()
+    assert.equal((await a.post('/admin/api/login', { json: { password: 'senha-admin-de-teste' } })).status, 200)
+    let r = await a.post('/admin/api/action', { json: { kind: 'demo', action: 'create', state: 'all', count: 3 } })
+    assert.equal(r.status, 200)
+    assert.equal(r.data.states, 27)
+    assert.equal(r.data.created, 81)
+    const per = await fresh.ctx.db.all('SELECT state, COUNT(*) AS n FROM profiles WHERE is_seed = 1 GROUP BY state')
+    assert.equal(per.length, 27)
+    assert.ok(per.every(row => Number(row.n) === 3))
+    r = await a.post('/admin/api/action', { json: { kind: 'demo', action: 'create', state: 'all', count: 3 } })
+    assert.equal(r.data.created, 0, 'idempotente')
+    r = await a.post('/admin/api/action', { json: { kind: 'demo', action: 'remove', state: 'all' } })
+    assert.equal(r.data.removed, 81)
+    assert.equal(Number((await fresh.ctx.db.get('SELECT COUNT(*) AS n FROM profiles WHERE is_seed = 1')).n), 0)
+  } finally { await fresh.close() }
+})
