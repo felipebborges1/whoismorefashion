@@ -204,7 +204,9 @@ const MIGRATIONS = [
   // IDENTITY_PROVIDER=manual: CPF cifrado (AES-256-GCM) até o admin conferir; apagado na aprovação/recusa/retirada.
   ['profiles', 'cpf_enc', 'TEXT'],
   // quando o admin marcou "CPF, nome e idade conferidos"
-  ['profiles', 'cpf_checked_at', 'INTEGER']
+  ['profiles', 'cpf_checked_at', 'INTEGER'],
+  // voto num duelo com perfil de demonstração: conta para limites de swipes, mas não para ranking/estatísticas
+  ['votes', 'demo', 'INTEGER NOT NULL DEFAULT 0']
 ]
 
 async function migrate(client) {

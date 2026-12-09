@@ -227,6 +227,16 @@ async function load(previous, winner, upcoming) {
       stamp.setAttribute('aria-hidden', 'true')
       const photo = picture(profile)
       button.append(photo, stamp)
+      if (profile.demo) {
+        // perfil de demonstração: imagem gerada, não é pessoa real
+        const badge = document.createElement('span')
+        badge.className = 'demo-badge'
+        badge.textContent = 'DEMONSTRAÇÃO'
+        badge.title = 'Perfil de demonstração: imagem ilustrativa gerada, não é uma pessoa real.'
+        button.append(badge)
+        photo.alt = 'Imagem ilustrativa de demonstração'
+        button.setAttribute('aria-label', 'Votar no perfil de demonstração')
+      }
       wire(button, profile.id)
       const frame = document.createElement('div')
       frame.className = 'frame'
@@ -242,7 +252,13 @@ async function load(previous, winner, upcoming) {
       voteButton.addEventListener('click', () => vote(profile.id, button, null))
       const actions = document.createElement('div')
       actions.className = 'duel-actions'
-      actions.append(voteButton, instagram)
+      // demonstração não tem Instagram real: no lugar do link, um aviso
+      if (profile.demo) {
+        const note = document.createElement('span')
+        note.className = 'duel-instagram demo-note'
+        note.textContent = 'Perfil de demonstração'
+        actions.append(voteButton, note)
+      } else actions.append(voteButton, instagram)
       frame.append(button, actions)
       return { frame, photo, button, voteButton }
     })

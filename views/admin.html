@@ -46,6 +46,9 @@ label.confirm{display:flex;gap:.4rem;align-items:center;font-weight:700;font-siz
 <p>Versão do termo vigente: <strong id="terms"></strong>. Regra: só entra nos duelos quem verificou 18+, aceitou o termo vigente, enviou a própria foto e foi aprovado aqui.</p>
 <div class="states" id="published"></div>
 <p id="msg" role="status"></p>
+<h2>Perfis de demonstração</h2>
+<p><small>Imagens ilustrativas geradas (sem pessoas reais), marcadas "DEMONSTRAÇÃO". Aparecem só nos duelos e só enquanto o estado tiver menos de <strong id="demoMin"></strong> perfis reais; somem sozinhas ao atingir esse número. Nunca entram em ranking, contagens, finais, campeãs, prêmios ou impulsos.</small></p>
+<div id="demo"></div>
 <h2>Cadastros em revisão</h2>
 <p id="reviewHint" hidden><small>Conferência manual: confira o CPF (situação cadastral na Receita), se o nome bate e se a data de nascimento dá 18+. Ao aprovar ou recusar, o CPF completo é apagado; fica só a impressão digital (HMAC).</small></p>
 <div id="review"></div>
@@ -53,7 +56,7 @@ label.confirm{display:flex;gap:.4rem;align-items:center;font-weight:700;font-siz
 <h2>Indicações (convidar)</h2><p><button type="button" id="resetInvited" class="ghost" hidden></button></p><div id="nominations"></div>
 <h2>Pedidos de remoção</h2><div id="removals"></div>
 <h2>Prêmios do Top 20</h2><div id="prizes"></div>
-<h2>Perfis publicados</h2><div id="publishedList"></div>
+<h2>Perfis publicados (reais)</h2><div id="publishedList"></div>
 <h2>Compras recentes</h2><div id="purchases"></div>
 </div>
 </main>
@@ -134,6 +137,31 @@ async function act(kind, id, action, node, extra = {}) {
   } catch (error) { msg.textContent = error.message; node.disabled = false }
 }
 
+// Demonstração por estado: criar (até N, sem duplicar) / remover. Com "Todos", só o resumo.
+function demoStatus(state, min) {
+  if (!state.demo) return 'nenhum perfil de demonstração'
+  return state.demo + ' perfis de demonstração · ' + (state.demoActive
+    ? 'ATIVOS nos duelos (' + state.published + ' de ' + min + ' reais)'
+    : 'inativos (já há ' + state.published + ' reais, mínimo ' + min + ')')
+}
+function renderDemo(data) {
+  const host = byId('demo')
+  const selected = byId('state').value
+  if (selected === 'all') {
+    const withDemo = data.states.filter(state => state.demo)
+    host.replaceChildren(el('p', { className: 'empty', textContent: 'Escolha um estado no seletor acima para criar ou remover perfis de demonstração.' }),
+      ...withDemo.map(state => el('p', {}, el('span', { className: 'pill', textContent: state.uf }), ' ' + demoStatus(state, data.demoMinReal))))
+    return
+  }
+  const state = data.states.find(item => item.slug === selected)
+  const amount = el('input', { type: 'number', min: '1', max: String(data.demoMax), value: String(data.demoDefault), className: 'boost-amount', title: 'Quantidade total desejada' })
+  const create = button('Criar perfis de demonstração', 'demo', '', 'create', '', () => ({ state: state.slug, count: Number(amount.value) }))
+  const remove = el('button', { type: 'button', className: 'danger', textContent: 'Remover perfis de demonstração', disabled: !state.demo })
+  remove.addEventListener('click', () => { if (confirm('Apagar os perfis de demonstração de ' + state.uf + ' (e as imagens)?')) act('demo', '', 'remove', remove, { state: state.slug }) })
+  host.replaceChildren(el('p', {}, el('strong', { textContent: state.uf + ': ' }), demoStatus(state, data.demoMinReal)),
+    el('div', { className: 'actions' }, el('label', {}, 'Total ', amount), create, remove))
+}
+
 async function load() {
   const response = await fetch(ADMIN + '/api/overview?state=' + byId('state').value)
   if (response.status === 401) { byId('panel').hidden = true; byId('login').hidden = false; return }
@@ -142,7 +170,9 @@ async function load() {
   if (data.boostDuels) defaultBoost = data.boostDuels
   const select = byId('state')
   if (select.options.length === 1) for (const state of data.states) select.append(el('option', { value: state.slug, textContent: state.uf + ' · ' + state.displayName }))
-  byId('published').replaceChildren(...data.states.filter(state => state.published).map(state => el('span', { textContent: state.uf + ': ' + state.published + ' no ar' })))
+  byId('published').replaceChildren(...data.states.filter(state => state.published || state.demo).map(state => el('span', { textContent: state.uf + ': ' + state.published + ' no ar' + (state.demo ? ' + ' + state.demo + ' demo' + (state.demoActive ? ' (ativos)' : ' (inativos)') : '') })))
+  byId('demoMin').textContent = data.demoMinReal
+  renderDemo(data)
   byId('reviewHint').hidden = !data.manualCpf
   table('review', ['Foto', 'UF', '@', data.manualCpf ? 'Conferir CPF e idade' : 'Nome no CPF', 'Termo', 'Contato', 'Ações'], data.review.map(row => {
     const check = el('input', { type: 'checkbox' })
@@ -183,7 +213,7 @@ async function load() {
     row.prize_paid ? 'sim' : button('Marcar pago', 'prize', row.state + ':' + row.day, 'paid', 'ghost')
   ]))
   table('publishedList', ['Foto', 'UF', '@', 'Pontos', 'V/D', 'Impulso', 'Ações'], data.published.map(row => [
-    img(row.photo), row.state.toUpperCase(), el('div', {}, '@' + row.instagram + (row.is_seed ? ' (exemplo)' : '') + (row.currentTerms ? '' : ' · termo antigo'),
+    img(row.photo), row.state.toUpperCase(), el('div', {}, '@' + row.instagram + (row.currentTerms ? '' : ' · termo antigo'),
       row.cpf_checked_at ? el('br') : null, row.cpf_checked_at ? el('small', { textContent: 'CPF conferido em ' + date(row.cpf_checked_at) }) : null),
     String(row.rating), row.wins + '/' + row.losses, String(row.boost_remaining),
     boostActions(row)

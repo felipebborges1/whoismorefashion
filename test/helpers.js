@@ -19,7 +19,8 @@ export async function startApp({ env = {}, seedStates = ['mg', 'sp'], at = '2026
   const databaseUrl = process.env.TEST_DATABASE_URL || 'file:' + path.join(dir, 'test.db')
   const app = await createApp({ config, databaseUrl, now: () => clock.t, messaging, log: () => {} })
   const ctx = app.locals.ctx
-  if (seedStates.length) await seed(ctx, { states: seedStates })
+  // perfis "reais" aprovados de teste (is_seed = 0): a demonstração é exercitada em testes próprios
+  if (seedStates.length) await seed(ctx, { states: seedStates, real: true })
   const server = await new Promise(resolve => { const s = app.listen(0, () => resolve(s)) })
   const port = server.address().port
   const close = async () => {

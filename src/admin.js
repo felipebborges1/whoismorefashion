@@ -2,7 +2,8 @@ import { HttpError, safeEqual, decryptText } from './util.js'
 import { formatCpf, ageOn, CPF_ENC_LABEL } from './adapters/identity.js'
 import { localDay } from './time.js'
 import { ensureSession, setCookie } from './sessions.js'
-import { withdrawProfile, ELIGIBLE } from './profiles.js'
+import { withdrawProfile, REAL, demoActive } from './profiles.js'
+import { createDemoProfiles, removeDemoProfiles, DEMO_DEFAULT, DEMO_MAX } from './demo.js'
 import { settle } from './game.js'
 import { q } from './db.js'
 
@@ -33,14 +34,15 @@ export async function overview(ctx, stateFilter) {
   await Promise.all(ctx.config.states.filter(state => !where || state.slug === where).map(state => settle(ctx, state)))
   const media = photo => (photo ? '/media/' + photo : null)
   // todas as listas numa ida só ao banco
-  const [counts, review, photoUpdates, published, nominations, removals, prizes, purchases] = (await db.batch([
-    q(`SELECT p.state, COUNT(*) AS n FROM profiles p WHERE ${ELIGIBLE} GROUP BY p.state`, { terms: ctx.config.terms.version }),
+  const [counts, demoCounts, review, photoUpdates, published, nominations, removals, prizes, purchases] = (await db.batch([
+    q(`SELECT p.state, COUNT(*) AS n FROM profiles p WHERE ${REAL} GROUP BY p.state`, { terms: ctx.config.terms.version }),
+    q('SELECT state, COUNT(*) AS n FROM profiles WHERE is_seed = 1 GROUP BY state'),
     q(`SELECT id, state, instagram, email, phone, cpf_name, cpf_enc, birth_date, adult, terms_version, terms_accepted_at, pending_photo_id, created_at
       FROM profiles WHERE status = 'review'${clause('state')} ORDER BY created_at`, params),
     q(`SELECT id, state, instagram, photo_id, pending_photo_id FROM profiles
       WHERE status = 'approved' AND pending_photo_id IS NOT NULL${clause('state')}`, params),
     q(`SELECT id, state, instagram, photo_id, rating, wins, losses, boost_remaining, is_seed, terms_version, cpf_checked_at FROM profiles
-      WHERE status = 'approved'${clause('state')} ORDER BY state, rating DESC LIMIT 300`, params),
+      WHERE status = 'approved' AND is_seed = 0${clause('state')} ORDER BY state, rating DESC LIMIT 300`, params),
     q(`SELECT n.id, n.state, n.instagram, n.status, n.created_at, COUNT(*) OVER (PARTITION BY n.state, n.instagram) AS times
       FROM nominations n WHERE n.status IN ('new', 'invited')${clause('n.state')} ORDER BY n.created_at DESC LIMIT 200`, params),
     q(`SELECT * FROM removal_requests WHERE status = 'new'${clause('state')} ORDER BY created_at`, params),
@@ -50,6 +52,7 @@ export async function overview(ctx, stateFilter) {
       JOIN accounts a ON a.id = pu.account_id WHERE 1 = 1${clause('pu.state')} ORDER BY pu.created_at DESC LIMIT 50`, params)
   ], 'read')).map(result => result.rows)
   const publishedBy = new Map(counts.map(row => [row.state, row.n]))
+  const demoBy = new Map(demoCounts.map(row => [row.state, row.n]))
   // Conferência manual: o admin vê o CPF completo (decifrado só aqui, atrás do login) para checar por fora.
   const identityCheck = ({ cpf_enc, ...row }) => {
     const cpf = decryptText(ctx.config.secret, CPF_ENC_LABEL, cpf_enc, row.id)
@@ -68,7 +71,15 @@ export async function overview(ctx, stateFilter) {
     // Convite por DM: o painel monta a mensagem e abre a conversa no Instagram; o envio é manual (a API não permite iniciar DMs).
     inviteMessage: ctx.config.inviteMessage,
     siteUrl: ctx.config.publicHost ? `${ctx.config.publicScheme}://${ctx.config.publicHost}` : '',
-    states: ctx.config.states.map(state => ({ slug: state.slug, uf: state.uf, displayName: state.displayName, published: publishedBy.get(state.slug) || 0 })),
+    demoMinReal: ctx.config.demoMinReal,
+    demoDefault: DEMO_DEFAULT,
+    demoMax: DEMO_MAX,
+    // published = perfis REAIS; demo = perfis de demonstração; demoActive = estão aparecendo nos duelos agora
+    states: ctx.config.states.map(state => {
+      const published = publishedBy.get(state.slug) || 0
+      const demo = demoBy.get(state.slug) || 0
+      return { slug: state.slug, uf: state.uf, displayName: state.displayName, published, demo, demoActive: demo > 0 && demoActive(ctx, published) }
+    }),
     review: review.map(identityCheck).map(row => ({ ...row, email: mask(row.email), phone: mask(row.phone), photo: media(row.pending_photo_id) })),
     photoUpdates: photoUpdates.map(row => ({ ...row, photo: media(row.photo_id), pending: media(row.pending_photo_id) })),
     published: published.map(row => ({ ...row, rating: Math.round(row.rating), photo: media(row.photo_id), currentTerms: row.terms_version === ctx.config.terms.version })),
@@ -109,8 +120,9 @@ export async function adminAction(ctx, body) {
       // Impulso grátis (ex.: fundadoras): soma duelos extras sem compra. Só para perfis publicados.
       const duels = Math.trunc(Number(body.duels ?? ctx.config.plans.boostDuels))
       if (!Number.isFinite(duels) || duels < 1 || duels > 1000) throw new HttpError(400, 'Informe de 1 a 1000 duelos.')
+      if (profile.is_seed) throw new HttpError(409, 'Perfis de demonstração não recebem impulso.')
       if (profile.status !== 'approved') throw new HttpError(409, 'Só perfis publicados podem receber impulso.')
-      await db.run("UPDATE profiles SET boost_remaining = boost_remaining + ? WHERE id = ? AND status = 'approved'", [duels, profile.id])
+      await db.run("UPDATE profiles SET boost_remaining = boost_remaining + ? WHERE id = ? AND status = 'approved' AND is_seed = 0", [duels, profile.id])
       ctx.log?.(`[admin] impulso grátis de ${duels} duelos para @${profile.instagram} (${profile.state})`)
     } else if (action === 'unpublish') {
       await withdrawProfile(ctx, profile.id, 'withdrawn')
@@ -126,6 +138,11 @@ export async function adminAction(ctx, body) {
         q('UPDATE profiles SET pending_photo_id = NULL WHERE id = ?', [profile.id])
       ], 'write')
     } else throw new HttpError(400, 'Ação inválida.')
+  } else if (kind === 'demo') {
+    // Perfis de demonstração por UF (body.state). Em produção, este é o ÚNICO jeito de criá-los.
+    if (action === 'create') return { ok: true, ...(await createDemoProfiles(ctx, body.state, body.count ?? DEMO_DEFAULT)) }
+    if (action === 'remove') return { ok: true, ...(await removeDemoProfiles(ctx, body.state)) }
+    throw new HttpError(400, 'Ação inválida.')
   } else if (kind === 'nomination') {
     if (action === 'reset-invited') {
       // volta TODAS as indicações "invited" para "new" (ex.: para convidar de novo pelo botão do Instagram)

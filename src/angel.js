@@ -3,7 +3,7 @@ import { id, sha256, hmac, encryptText, HttpError, normalizeInstagram, sniffImag
 import { termsFor } from './config.js'
 import { ensureSession } from './sessions.js'
 import { validCpf, validDate, ageOn, CPF_ENC_LABEL } from './adapters/identity.js'
-import { withdrawProfile, ELIGIBLE, publicProfile } from './profiles.js'
+import { withdrawProfile, REAL, publicProfile } from './profiles.js'
 import { q } from './db.js'
 import { localDay } from './time.js'
 
@@ -293,10 +293,10 @@ export async function modelArea(ctx, req) {
   if (stepOf(ctx, profile) !== 'pronto') return { redirect: req.base + '/modelo/verificar' }
   const terms = ctx.config.terms.version
   const [positionRes, beatenRes] = await ctx.db.batch([
-    q(`SELECT COUNT(*) + 1 AS n FROM profiles p WHERE p.state = :state AND ${ELIGIBLE}
+    q(`SELECT COUNT(*) + 1 AS n FROM profiles p WHERE p.state = :state AND ${REAL}
       AND (p.rating > :rating OR (p.rating = :rating AND p.wins > :wins))`, { state: req.state.slug, terms, rating: profile.rating, wins: profile.wins }),
     q(`SELECT p.id, p.instagram, p.photo_id, COUNT(*) AS count FROM votes v JOIN profiles p ON p.id = v.winner
-      WHERE v.loser = :me AND v.state = :state AND ${ELIGIBLE} GROUP BY p.id ORDER BY count DESC LIMIT 10`, { me: profile.id, state: req.state.slug, terms })
+      WHERE v.loser = :me AND v.state = :state AND v.demo = 0 AND ${REAL} GROUP BY p.id ORDER BY count DESC LIMIT 10`, { me: profile.id, state: req.state.slug, terms })
   ], 'read')
   const position = positionRes.rows[0].n
   const beatenBy = beatenRes.rows.map(row => ({ ...publicProfile(row), count: row.count }))

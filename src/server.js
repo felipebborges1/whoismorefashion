@@ -13,7 +13,7 @@ import { createPair, releasePair, castVote, ranking, daily, finalPair, finalVote
 import { startCheckout, applyPaymentStatus, purchaseStatus } from './purchases.js'
 import { verificationState, verificationAction, uploadPhoto, modelArea } from './angel.js'
 import { requireAdmin, adminLogin, adminLogout, overview, adminAction } from './admin.js'
-import { ELIGIBLE } from './profiles.js'
+import { ELIGIBLE, REAL } from './profiles.js'
 import { render, stateVars } from './views.js'
 import { soundtrackWav } from './assets.js'
 
@@ -213,7 +213,7 @@ export async function createApp(options = {}) {
     if (!instagram) throw new HttpError(400, 'Informe um @ do Instagram válido.')
     const check = await ctx.db.get(`SELECT
         (SELECT COUNT(*) FROM nominations WHERE visitor = :visitor AND created_at > :since) AS recent,
-        EXISTS (SELECT 1 FROM profiles p WHERE p.state = :state AND p.instagram = :instagram AND ${ELIGIBLE}) AS live`,
+        EXISTS (SELECT 1 FROM profiles p WHERE p.state = :state AND p.instagram = :instagram AND ${REAL}) AS live`,
     { visitor: req.visitor, since: ctx.now() - 3_600_000, state: req.state.slug, instagram, terms: config.terms.version })
     if (check.recent >= 10) throw new HttpError(429, 'Muitas indicações. Tente mais tarde.')
     if (check.live) return { ok: true, message: '@' + instagram + ' já está no jogo.' }
@@ -289,7 +289,7 @@ const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPat
 if (isMain) {
   const config = loadConfig()
   const app = await createApp({ config })
-  if (config.seedOnStart) {
+  if (config.seedOnStart) { // nunca em produção (config.seedOnStart já é false com NODE_ENV=production)
     const { seed } = await import('../scripts/seed.js')
     await seed(app.locals.ctx, { onlyIfEmpty: true })
   }

@@ -70,7 +70,15 @@ export function loadConfig(env = process.env) {
     // SMS_ENABLED=1 liga a etapa do celular na Angel's Area (Twilio). Desligado: e-mail → CPF direto.
     smsEnabled: env.SMS_ENABLED === '1',
     identityProvider: env.IDENTITY_PROVIDER || 'stub',
-    seedOnStart: env.SEED_ON_START === '1',
+    // SEED_ON_START=1 só vale fora de produção (dev/demo local). Em produção, demonstração só pelo painel admin.
+    seedOnStart: env.SEED_ON_START === '1' && !production,
+    // Perfis de demonstração aparecem nos duelos de uma UF enquanto ela tiver menos que DEMO_MIN_REAL perfis reais.
+    demoMinReal: (() => {
+      const raw = String(env.DEMO_MIN_REAL ?? '').trim()
+      const value = raw === '' ? 8 : Number(raw)
+      if (!Number.isInteger(value) || value < 0) throw new Error('DEMO_MIN_REAL inválido: use um inteiro >= 0 (padrão 8)')
+      return value
+    })(),
     env,
     states,
     bySlug,

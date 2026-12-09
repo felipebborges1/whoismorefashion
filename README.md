@@ -11,7 +11,7 @@ contas com senha, Angel’s Area (verificação 18+ e termo de imagem), pedidos 
 
 ```bash
 npm install
-npm run seed        # perfis de EXEMPLO em MG, SP e RJ (imagens ilustrativas geradas, sem pessoas reais)
+npm run seed        # perfis de DEMONSTRAÇÃO em MG, SP e RJ (imagens geradas, sem pessoas reais; só dev/banco local)
 npm start           # http://localhost:3000
 ```
 
@@ -19,7 +19,7 @@ Sem `BASE_DOMAIN` o estado vem do caminho: `http://localhost:3000/mg/`, `/sp/`, 
 A raiz `/` mostra a escolha de estado. Painel: `http://localhost:3000/admin` (defina `ADMIN_PASSWORD`).
 
 Testes: `npm test` (voto, isolamento por estado, fuso, trava de consentimento, paywall, Fashion of the Day, páginas,
-atomicidade dos votos/pagamentos, fechamento do dia sob demanda). Cada teste usa um banco `file:` temporário;
+atomicidade dos votos/pagamentos, fechamento do dia sob demanda, perfis de demonstração). Cada teste usa um banco `file:` temporário;
 `TEST_DATABASE_URL=http://127.0.0.1:8080 npm test` roda a suíte contra um servidor libSQL (sqld / `turso dev`).
 
 Em dev o banco é o arquivo `./data/fashion.db` (padrão de `DATABASE_URL`). Para usar o Turso também em dev, coloque
@@ -74,6 +74,33 @@ campeã do Top 10 e nenhum prêmio é registrado. O card do prêmio mostra “Gr
 (em dias) até a próxima final; no próprio dia mostra “Hoje · 25/12”; sem final agendada, o card some.
 O painel `/admin` → “Prêmios do Top 20” lista só os dias de prêmio.
 
+## Perfis de demonstração
+
+Para um estado novo (começando por MG/BH) não parecer vazio enquanto as fundadoras reais se cadastram, o app tem um
+**modo de demonstração honesto**:
+
+- **O que são:** perfis com `is_seed = 1` e imagens **geradas por código** (manequim geométrico, nenhuma pessoa real),
+  com as marcas visíveis **“DEMONSTRAÇÃO”**, **“FOTO ILUSTRATIVA”** e “Imagem gerada · não é uma pessoa real”. No duelo,
+  o card ainda ganha o selo **DEMONSTRAÇÃO**, o link do Instagram é trocado por “Perfil de demonstração” e a API
+  (`POST /api/pair`) manda `demo: true` nesses perfis.
+- **Quando aparecem:** só nos **duelos** e só enquanto a UF tiver **menos de `DEMO_MIN_REAL`** perfis reais aprovados
+  (padrão 8). Ao chegar nesse número, somem dos duelos **sozinhos**, sem passo manual. Havendo pelo menos 1 perfil real,
+  **todo par tem um perfil real** (nunca demonstração x demonstração); com 0 reais, demonstração x demonstração é permitido.
+- **Onde NUNCA entram:** ranking (grátis ou pago), contagem de “perfis ativos” (páginas de planos/ranking), total de
+  votos do ranking, Fashion of the Day (Top 10), final do Top 20 com prêmio, campeãs, prêmios, impulso (o admin recusa e
+  a compra também), posição e “quem venceu você” na Angel’s Area, e “Perfis publicados” no painel (aparecem à parte).
+- **Votos:** o voto num duelo com perfil de demonstração é aceito e gravado com `votes.demo = 1` (para continuar valendo
+  nos limites de votos grátis/anti-robô), mas **não altera nota (Elo), vitórias nem derrotas de ninguém** — nem da real,
+  nem da demonstração. Assim o ranking reflete só disputas entre pessoas reais e ninguém sobe “batendo” em ilustração.
+- **Como criar/remover (produção):** painel admin → escolha o estado no seletor → seção **Perfis de demonstração** →
+  **Criar perfis de demonstração** (padrão 8; informe o total desejado, até 50; clicar de novo só completa até o total,
+  nunca duplica) ou **Remover perfis de demonstração** (apaga os perfis, as imagens e os duelos pendentes). A seção mostra
+  quantos há e se estão **ativos** (reais < `DEMO_MIN_REAL`) ou inativos.
+- **Seed:** em produção a demonstração só é criada pelo botão do painel. `SEED_ON_START=1` é ignorado com
+  `NODE_ENV=production`, e `npm run seed` se recusa a rodar em produção ou contra banco remoto (Turso).
+- Perfis de exemplo criados por versões antigas (antes desta mudança) têm imagem sem a marca “DEMONSTRAÇÃO”: use
+  **Remover** e depois **Criar** no painel para gerar as imagens novas.
+
 ## Consentimento primeiro (mudança obrigatória)
 
 Um perfil **só aparece** em duelos, ranking, finais e no endereço público da foto quando **todas** as condições valem
@@ -127,7 +154,8 @@ Veja `.env.example` (todas comentadas). As essenciais em produção:
 `NODE_ENV=production`, `APP_SECRET`, `ADMIN_PASSWORD`, `DATABASE_URL` + `DATABASE_AUTH_TOKEN` (Turso), `BASE_DOMAIN`,
 `PUBLIC_SCHEME=https`, `PAYMENT_PROVIDER=mercadopago` + `MP_ACCESS_TOKEN` + `MP_WEBHOOK_SECRET`,
 `MESSAGING_PROVIDER=http` + chaves, `IDENTITY_PROVIDER=manual` (ou `http` + chaves), `CONTACT_EMAIL`, `GTM_ID`.
-Opcional: `PRIZE_DAYS` (dias da final do Top 20 com prêmio; sem ela vale o `prizeDays` do `states.json`).
+Opcional: `PRIZE_DAYS` (dias da final do Top 20 com prêmio; sem ela vale o `prizeDays` do `states.json`) e
+`DEMO_MIN_REAL` (perfis reais a partir dos quais a demonstração some dos duelos; padrão 8).
 
 ## Banco no Turso (grátis)
 
@@ -147,9 +175,9 @@ turso db tokens create fashion    # → token longo                             
 **Ou pelo painel web:** crie a conta em https://turso.tech → *Create Database* → abra o banco → copie a **URL**
 (`libsql://...turso.io`) → *Create Token* (leitura e escrita) e copie o token.
 
-As tabelas são criadas sozinhas na primeira subida do app (`CREATE TABLE IF NOT EXISTS`). Para popular com perfis de
-exemplo: `SEED_ON_START=1` no Render (só roda com banco vazio) ou, da sua máquina,
-`DATABASE_URL=libsql://... DATABASE_AUTH_TOKEN=... npm run seed`.
+As tabelas são criadas sozinhas na primeira subida do app (`CREATE TABLE IF NOT EXISTS`). Para um estado não
+parecer vazio no lançamento, use o painel admin → **Perfis de demonstração** (veja a seção acima). `npm run seed` e
+`SEED_ON_START` são só para desenvolvimento/banco local.
 
 Já tem dados num `fashion.db` antigo? O CLI importa o arquivo: `turso db create fashion --from-file ./fashion.db`
 (confira a opção em `turso db create --help`; com WAL, rode antes `sqlite3 fashion.db 'PRAGMA wal_checkpoint(TRUNCATE)'`).
@@ -163,7 +191,7 @@ Já tem dados num `fashion.db` antigo? O CLI importa o arquivo: `turso db create
    reinício (o log avisa).
 3. Rode **uma instância só** (o limitador de tentativas de login é em memória — zera quando o serviço reinicia/dorme;
    é só um freio contra força bruta, nenhum dado de negócio depende da memória).
-4. Opcional para demo: `SEED_ON_START=1` cria os perfis de exemplo se o banco estiver vazio.
+4. Opcional: crie perfis de demonstração pelo painel admin (por estado). `SEED_ON_START` não vale em produção.
 
 **Como o plano free se comporta:**
 
@@ -217,11 +245,12 @@ src/profiles.js        regra de elegibilidade (consentimento) e retirada
 src/angel.js           Angel’s Area: e-mail, SMS, CPF/18+, termo, foto, área da modelo
 src/purchases.js       planos, impulso, checkout, status de pagamento
 src/sessions.js        visitante, sessão, contas (scrypt), login/logout
-src/admin.js           painel: revisão, fotos, indicações, remoções, prêmios
+src/admin.js           painel: revisão, fotos, indicações, remoções, prêmios, demonstração
+src/demo.js            perfis de demonstração (criar/remover por UF)
 src/adapters/          pagamento, mensagens, identidade (stubs marcados [STUB DEV])
 views/                 páginas (HTML do site original parametrizado)
 public/static/         app.mjs (JS original adaptado), fundo, fonte
-scripts/seed.js        perfis de exemplo com imagens geradas
+scripts/seed.js        perfis de demonstração para dev (imagens geradas)
 test/                  testes (node:test)
 ```
 

@@ -65,6 +65,9 @@ services:
       # (2026-12-25). none = sem final com prêmio. O Top 10 diário não depende disto.
       - key: PRIZE_DAYS
         sync: false
+      # Perfis de demonstração somem dos duelos quando a UF tem este número de perfis reais (vazio = 8)
+      - key: DEMO_MIN_REAL
+        sync: false
       - key: GTM_ID
         sync: false
       - key: CONTACT_EMAIL

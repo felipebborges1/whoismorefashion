@@ -1,5 +1,5 @@
 import { id, HttpError, normalizeInstagram } from './util.js'
-import { ELIGIBLE } from './profiles.js'
+import { REAL } from './profiles.js'
 import { q } from './db.js'
 
 const DAY = 86_400_000
@@ -37,7 +37,7 @@ export async function startCheckout(ctx, req, { accountId, tier, handle, campaig
   if (tier === 'boost') {
     const instagram = normalizeInstagram(handle)
     if (!instagram) throw new HttpError(400, 'Informe o @ do perfil.')
-    target = await ctx.db.get(`SELECT p.id FROM profiles p WHERE p.state = :state AND p.instagram = :instagram AND ${ELIGIBLE}`,
+    target = await ctx.db.get(`SELECT p.id FROM profiles p WHERE p.state = :state AND p.instagram = :instagram AND ${REAL}`,
       { state: state.slug, instagram, terms: ctx.config.terms.version })
     if (!target) throw new HttpError(404, 'Esse perfil não está no jogo. Só dá para impulsionar perfis publicados.')
   } else if ((await accessFor(ctx, accountId, state.slug)).unlimited) {

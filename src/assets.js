@@ -6,6 +6,7 @@ const palettes = [
   ['#ff8fa3', '#5c1630', '#ffe9ee'], ['#b5b9ff', '#262a6e', '#eef0ff']
 ]
 
+/** Imagem dos perfis de demonstração: sempre com as marcas "DEMONSTRAÇÃO" e "FOTO ILUSTRATIVA". */
 export function placeholderSvg(seed, label) {
   let hash = 0
   for (const char of String(seed)) hash = (hash * 31 + char.codePointAt(0)) >>> 0
@@ -22,8 +23,11 @@ export function placeholderSvg(seed, label) {
 <path d="M240 205 C180 215 165 260 170 330 L150 470 L330 470 L310 330 C315 260 300 215 240 205 Z"/>
 <path d="M150 470 L120 590 L360 590 L330 470 Z" fill-opacity=".7"/>
 </g>
-<text x="240" y="560" text-anchor="middle" font-family="Georgia,serif" font-size="30" font-weight="700" fill="${dark}">${safe}</text>
-<text x="240" y="44" text-anchor="middle" font-family="system-ui,sans-serif" font-size="16" letter-spacing="4" fill="${dark}" fill-opacity=".8">FOTO ILUSTRATIVA</text>
+<text x="240" y="505" text-anchor="middle" font-family="Georgia,serif" font-size="30" font-weight="700" fill="${dark}">${safe}</text>
+<rect x="0" y="62" width="480" height="58" fill="#1b0b1a" fill-opacity=".82"/>
+<text x="240" y="102" text-anchor="middle" font-family="system-ui,sans-serif" font-size="30" font-weight="800" letter-spacing="5" fill="#ffffff">DEMONSTRAÇÃO</text>
+<text x="240" y="44" text-anchor="middle" font-family="system-ui,sans-serif" font-size="18" font-weight="700" letter-spacing="4" fill="${dark}" fill-opacity=".9">FOTO ILUSTRATIVA</text>
+<text x="240" y="535" text-anchor="middle" font-family="system-ui,sans-serif" font-size="15" font-weight="600" letter-spacing="1" fill="${dark}" fill-opacity=".85">Imagem gerada · não é uma pessoa real</text>
 </svg>`
 }
 
